@@ -594,7 +594,7 @@ function viewQuality(team, person) {
   renderNav('quality');
   const p = period();
   const base = M.tasks.filter((t) => p.set.has(t.week) && billingOk(t));
-  const note = `Tasks cerradas en las últimas ${p.weeks.length} semanas. "Completas" = sin ninguno de los problemas de la tabla.`;
+  const note = `Tasks cerradas en ${p.label}. "Completas" = sin ninguno de los problemas de la tabla.`;
   if (team && person) {
     const ts = base.filter((t) => t.team === team && t.person === person);
     const name = personName(person);
@@ -743,7 +743,7 @@ function viewPrecision(kind, key) {
   const p = period();
   state.precTeam ??= '';
   const base = M.tasks.filter((t) => p.set.has(t.week) && billingOk(t) && t.hoursSource === 'real' && t.estimate > 0 && (!state.precTeam || t.team === state.precTeam));
-  const note = `Tasks cerradas en las últimas ${p.weeks.length} semanas que tienen estimación y horas completadas. 100% = se cumplió la estimación; más = llevó más horas.`;
+  const note = `Tasks cerradas en ${p.label} que tienen estimación y horas completadas. 100% = se cumplió la estimación; más = llevó más horas.`;
   const dims = { persona: { label: 'Persona', key: (t) => t.person, name: personName }, tipo: { label: 'Tipo de Task', key: (t) => t.activity || '', name: (k) => k || 'Sin tipo' } };
   const teams = [...new Set(M.tasks.map((t) => t.team).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
   const teamSel = `<select id="prec-team"><option value="">Todos los equipos</option>${teams.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}</select>`;

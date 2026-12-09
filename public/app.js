@@ -29,6 +29,15 @@ async function load() {
   }
   M = await res.json();
   epicById = new Map(M.epics.map((e) => [e.id, e]));
+  // Las fechas elegibles van desde la primera semana con datos hasta hoy.
+  const counts = new Map();
+  for (const t of M.tasks) counts.set(t.week, (counts.get(t.week) || 0) + 1);
+  // Primera semana con carga real (se ignoran semanas sueltas de sprints viejos).
+  const first = [...counts].filter(([, n]) => n >= 20).map(([w]) => w).sort()[0];
+  for (const el of [$('#range-from'), $('#range-to')]) {
+    if (first) el.min = first;
+    el.max = new Date().toISOString().slice(0, 10);
+  }
   const gen = new Date(M.generated);
   const scope = (M.scope || []).map((p) => p.split('\\').pop()).join(', ');
   $('#status').textContent = `${scope ? `Área: ${scope} · ` : ''}Actualizado ${gen.toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' })}`;
@@ -47,11 +56,25 @@ function weekList(endMonday, n) {
   return out;
 }
 function period() {
-  // Semanas completas: termina en la semana pasada.
-  const last = new Date(mondayOf(new Date()).getTime() - 7 * DAY);
-  const weeks = weekList(last, state.weeks);
-  const prev = weekList(new Date(last.getTime() - state.weeks * 7 * DAY), state.weeks);
-  return { weeks, prev, set: new Set(weeks), prevSet: new Set(prev) };
+  // Semanas completas. Por defecto termina en la semana pasada; en "Personalizado", entre las semanas de las dos fechas.
+  let last = new Date(mondayOf(new Date()).getTime() - 7 * DAY);
+  let n = state.weeks;
+  let label = `las últimas ${n} semanas`;
+  if (state.custom) {
+    const a = mondayOf(new Date(state.custom.from + 'T00:00:00Z'));
+    last = mondayOf(new Date(state.custom.to + 'T00:00:00Z'));
+    n = Math.round((last - a) / (7 * DAY)) + 1;
+    label = `${n} ${n === 1 ? 'semana' : 'semanas'}, del ${fmtDay(a)} al ${fmtDay(new Date(last.getTime() + 6 * DAY))}`;
+  }
+  const weeks = weekList(last, n);
+  const prev = weekList(new Date(last.getTime() - n * 7 * DAY), n);
+  return { weeks, prev, set: new Set(weeks), prevSet: new Set(prev), label, custom: !!state.custom };
+}
+const fmtDay = (d) => d.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' });
+// Texto del período para encabezados y exportaciones.
+function periodLabel() {
+  const p = period();
+  return p.custom ? `${p.label[0].toUpperCase()}${p.label.slice(1)}` : `Últimas ${p.weeks.length} semanas completas`;
 }
 const billingOk = (t) => {
   if (!state.billing) return true;
@@ -254,7 +277,7 @@ function viewHome() {
   const prev = M.tasks.filter((t) => p.prevSet.has(t.week) && billingOk(t));
   const s = summarize(cur, p.weeks.length);
   const sp = summarize(prev, p.prev.length);
-  setHeader('Resumen', `Últimas ${p.weeks.length} semanas completas · del ${p.weeks[0]} al ${p.weeks[p.weeks.length - 1]}`);
+  setHeader('Resumen', p.custom ? `${p.label[0].toUpperCase()}${p.label.slice(1)}` : `Últimas ${p.weeks.length} semanas completas · del ${fmtDay(new Date(p.weeks[0] + 'T00:00:00Z'))} al ${fmtDay(new Date(Date.parse(p.weeks[p.weeks.length - 1]) + 6 * DAY))}`);
   renderNav('home');
 
   const teams = teamsIndex()
@@ -308,7 +331,7 @@ function viewTeam(team) {
   const s = summarize(cur, p.weeks.length);
   const sp = summarize(prev, p.prev.length);
   const unit = cur[0]?.unit || all[0]?.unit || '';
-  setHeader(team, `${unit && unit !== team ? esc(unit) + ' · ' : ''}${s.people.size} personas con horas en las últimas ${p.weeks.length} semanas`, [['Resumen', '#/'], ['Equipos'], [team]]);
+  setHeader(team, `${unit && unit !== team ? esc(unit) + ' · ' : ''}${s.people.size} personas con horas en ${p.custom ? 'el período' : p.label}`, [['Resumen', '#/'], ['Equipos'], [team]]);
   renderNav(`team:${team}`);
 
   const people = [...s.people].map((k) => {
@@ -564,14 +587,35 @@ window.addEventListener('hashchange', () => {
 });
 
 // ---------- controles globales ----------
+const iso = (d) => d.toISOString().slice(0, 10);
 document.querySelectorAll('#period button').forEach((b) => {
   b.setAttribute('aria-pressed', String(Number(b.dataset.weeks) === state.weeks));
   b.addEventListener('click', () => {
-    state.weeks = Number(b.dataset.weeks);
     document.querySelectorAll('#period button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    const custom = b.dataset.weeks === 'custom';
+    $('#custom-range').hidden = !custom;
+    if (custom) {
+      // Arranca con el período que se estaba mirando.
+      const p = period();
+      state.custom = { from: p.weeks[0], to: iso(new Date(Date.parse(p.weeks[p.weeks.length - 1]) + 6 * DAY)) };
+      $('#range-from').value = state.custom.from;
+      $('#range-to').value = state.custom.to;
+    } else {
+      state.custom = null;
+      state.weeks = Number(b.dataset.weeks);
+    }
     route();
   });
 });
+function onRange() {
+  let from = $('#range-from').value, to = $('#range-to').value;
+  if (!from || !to) return;
+  if (from > to) [from, to] = [to, from];
+  state.custom = { from, to };
+  route();
+}
+$('#range-from').addEventListener('change', onRange);
+$('#range-to').addEventListener('change', onRange);
 $('#billing').addEventListener('change', (e) => { state.billing = e.target.value; route(); });
 $('#refresh').addEventListener('click', async () => {
   await fetch('api/refresh', { method: 'POST' });

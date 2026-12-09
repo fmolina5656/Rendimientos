@@ -10,7 +10,7 @@ const cfg = {
   org: process.env.ADO_ORG || 'Iniciativas-Proyectos',
   project: process.env.ADO_PROJECT || 'Iniciativas',
   pat: process.env.ADO_PAT,
-  lookbackDays: Number(process.env.LOOKBACK_DAYS) || 182,
+  lookbackDays: Number(process.env.LOOKBACK_DAYS) || 365,
   refreshMinutes: Number(process.env.REFRESH_MINUTES) || 60,
   port: Number(process.env.PORT) || 3000,
   user: process.env.APP_USER,

@@ -26,7 +26,7 @@ La navegación va de lo general a lo particular:
 
 **Clientes y programas usan toda su historia.** El detalle de un cliente (`#/rentabilidad/<cliente>`) y de un programa (`#/programa/<id>`) trae bajo demanda todas las Tasks cerradas de ese cliente o Epic, sin ventana de semanas, para no sesgar el trabajo ni el valor hora. Los valores hora salen de los totales del Epic. El selector de período se oculta en esas vistas.
 
-Arriba se elige el período (4, 8, 12 semanas o 6 meses; siempre semanas completas) y si se cuentan todas las horas o solo las facturables. Las variaciones comparan con el período anterior del mismo largo.
+Arriba se elige el período (4, 8, 12 semanas, 6 meses o **Personalizado**, con fecha desde y hasta; siempre semanas completas de lunes a domingo, así que las fechas se redondean a la semana que las contiene) y si se cuentan todas las horas o solo las facturables. Las variaciones comparan con el período anterior del mismo largo.
 
 ## Cómo se calculan los datos
 
@@ -66,7 +66,7 @@ La primera carga trae unos 6 meses de Tasks cerradas y tarda alrededor de 15 seg
 | `ADO_PROJECT` | `Iniciativas` | Proyecto |
 | `ADO_PAT` | (obligatoria) | Token de solo lectura |
 | `AREA_PATHS` | `Iniciativas\Cloud` | Áreas que la app lee y muestra, separadas por coma. `*` = todo el proyecto. |
-| `LOOKBACK_DAYS` | `182` | Días hacia atrás de Tasks cerradas |
+| `LOOKBACK_DAYS` | `365` | Días hacia atrás de Tasks cerradas (es el rango que se puede elegir en "Personalizado") |
 | `REFRESH_MINUTES` | `60` | Frecuencia de actualización |
 | `APP_USER` / `APP_PASSWORD` | vacías | Login básico. Muy recomendado si la app se publica. |
 | `PORT` | `3000` | Puerto HTTP |
