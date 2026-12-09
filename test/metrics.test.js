@@ -89,3 +89,19 @@ test('historyFacts arma la historia completa con su Epic', () => {
   assert.equal(h.people['ana@x.com'], 'Ana');
   assert.equal(h.tasks[1].hours, 4);
 });
+
+import { makeScope } from '../src/ado.js';
+test('makeScope limita por ruta de área', () => {
+  const s = makeScope(['Iniciativas\\Cloud']);
+  assert.equal(s.has('Iniciativas\\Cloud'), true);
+  assert.equal(s.has('Iniciativas\\Cloud\\Azure Platform'), true);
+  assert.equal(s.has('iniciativas\\cloud\\data and ai'), true);
+  assert.equal(s.has('Iniciativas\\Cloudy'), false);
+  assert.equal(s.has('Iniciativas\\Secure'), false);
+  assert.equal(s.has(undefined), false);
+  assert.match(s.wiql, /\[System\.AreaPath\] UNDER 'Iniciativas\\Cloud'/);
+  const all = makeScope([]);
+  assert.equal(all.all, true);
+  assert.equal(all.has('Iniciativas\\Secure'), true);
+  assert.equal(all.wiql, '');
+});

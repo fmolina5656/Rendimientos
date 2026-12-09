@@ -65,10 +65,13 @@ La primera carga trae unos 6 meses de Tasks cerradas y tarda alrededor de 15 seg
 | `ADO_ORG` | `Iniciativas-Proyectos` | Organización de Azure DevOps |
 | `ADO_PROJECT` | `Iniciativas` | Proyecto |
 | `ADO_PAT` | (obligatoria) | Token de solo lectura |
+| `AREA_PATHS` | `Iniciativas\Cloud` | Áreas que la app lee y muestra, separadas por coma. `*` = todo el proyecto. |
 | `LOOKBACK_DAYS` | `182` | Días hacia atrás de Tasks cerradas |
 | `REFRESH_MINUTES` | `60` | Frecuencia de actualización |
 | `APP_USER` / `APP_PASSWORD` | vacías | Login básico. Muy recomendado si la app se publica. |
 | `PORT` | `3000` | Puerto HTTP |
+
+**Alcance por área.** El filtro se aplica en las consultas a Azure DevOps: Tasks, Epics, hitos, sprints, capacidad e historia de clientes y programas solo incluyen work items bajo `AREA_PATHS`, así que los datos de otras áreas no llegan a ninguna vista ni a las exportaciones. Si un Task del área cuelga de un Epic de otra área, queda como "sin programa". Una cache armada con otro alcance se descarta al arrancar.
 
 ## Publicarla
 

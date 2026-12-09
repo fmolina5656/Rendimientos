@@ -31,6 +31,7 @@ En **Configuración → Variables de entorno** (Application settings), o con el 
 |---|---|
 | `ADO_PAT` | Token de Azure DevOps **de solo lectura** (Work Items: Read). Mejor uno de una cuenta de servicio, con vencimiento largo. |
 | `APP_USER` / `APP_PASSWORD` | Usuario y contraseña para entrar. **Obligatorios** si la app es pública: muestra rendimiento y facturación. |
+| `AREA_PATHS` | `Iniciativas\Cloud` (es el valor por defecto; la app solo lee y muestra el área Cloud). |
 | `CACHE_FILE` | `/home/data/model.json` (`/home` es persistente; así la app arranca con datos tras un reinicio). |
 | `SCM_DO_BUILD_DURING_DEPLOYMENT` | `false` (el paquete ya trae `node_modules`). |
 

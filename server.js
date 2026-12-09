@@ -3,7 +3,7 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { gzipSync } from 'node:zlib';
 import { timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { createAdoClient, extract, history } from './src/ado.js';
+import { createAdoClient, extract, history, makeScope } from './src/ado.js';
 import { buildModel, historyFacts } from './src/metrics.js';
 
 const cfg = {
@@ -16,6 +16,8 @@ const cfg = {
   user: process.env.APP_USER,
   password: process.env.APP_PASSWORD,
   cacheFile: process.env.CACHE_FILE || 'cache/model.json',
+  // Áreas visibles, separadas por coma. Por defecto solo Cloud; "*" = todo el proyecto.
+  scope: makeScope(process.env.AREA_PATHS === '*' ? [] : (process.env.AREA_PATHS || 'Iniciativas\\Cloud').split(',')),
 };
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
@@ -36,8 +38,8 @@ async function refresh() {
     const started = Date.now();
     try {
       const client = createAdoClient(cfg);
-      const raw = await extract(client, { lookbackDays: cfg.lookbackDays, log });
-      setModel({ ...buildModel(raw), ado: { org: cfg.org, project: cfg.project } });
+      const raw = await extract(client, { lookbackDays: cfg.lookbackDays, scope: cfg.scope, log });
+      setModel({ ...buildModel(raw), ado: { org: cfg.org, project: cfg.project }, scope: cfg.scope.paths });
       histCache.clear();
       lastError = null;
       await mkdir(cfg.cacheFile.replace(/[^/]+$/, '') || '.', { recursive: true });
@@ -98,7 +100,7 @@ const histCache = new Map();
 async function cachedHistory(key, args) {
   const hit = histCache.get(key);
   if (hit && Date.now() - hit.at < cfg.refreshMinutes * 60000) return hit.data;
-  const data = historyFacts(await history(createAdoClient(cfg), args));
+  const data = historyFacts(await history(createAdoClient(cfg), { ...args, scope: cfg.scope }));
   histCache.set(key, { at: Date.now(), data });
   if (histCache.size > 200) histCache.delete(histCache.keys().next().value);
   return data;
@@ -135,8 +137,12 @@ app.use(express.static(here('./public')));
 
 async function main() {
   try {
-    setModel(JSON.parse(await readFile(cfg.cacheFile, 'utf8')));
-    log(`cache cargada (${model.generated})`);
+    const cached = JSON.parse(await readFile(cfg.cacheFile, 'utf8'));
+    // Una cache armada con otro alcance de áreas no se usa: podría mostrar datos de otras áreas.
+    if (JSON.stringify(cached.scope || []) === JSON.stringify(cfg.scope.paths)) {
+      setModel(cached);
+      log(`cache cargada (${model.generated})`);
+    } else log('cache descartada: es de otro alcance de áreas');
   } catch {
     /* sin cache todavía */
   }
