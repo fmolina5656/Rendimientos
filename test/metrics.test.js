@@ -105,3 +105,20 @@ test('makeScope limita por ruta de área', () => {
   assert.equal(all.has('Iniciativas\\Secure'), true);
   assert.equal(all.wiql, '');
 });
+
+import { cycleTime, epicDates } from '../src/metrics.js';
+test('cycleTime usa In Progress y si falta la fecha de inicio', () => {
+  assert.deepEqual(cycleTime({ 'Microsoft.VSTS.Common.ActivatedDate': '2026-11-02T12:00:00Z', 'Microsoft.VSTS.Scheduling.StartDate': '2026-10-01T00:00:00Z', 'Microsoft.VSTS.Common.ClosedDate': '2026-11-04T00:00:00Z' }), { days: 1.5, source: 'activado' });
+  assert.deepEqual(cycleTime({ 'Microsoft.VSTS.Scheduling.StartDate': '2026-11-02T00:00:00Z', 'Microsoft.VSTS.Common.ClosedDate': '2026-11-06T00:00:00Z' }), { days: 4, source: 'inicio' });
+  assert.deepEqual(cycleTime({ 'Microsoft.VSTS.Common.ClosedDate': '2026-11-06T00:00:00Z' }), { days: null, source: null });
+});
+test('epicDates calcula duración y demora contra la fecha objetivo', () => {
+  const done = epicDates({ 'System.State': 'Done', 'Microsoft.VSTS.Scheduling.StartDate': '2026-01-01T00:00:00Z', 'Microsoft.VSTS.Scheduling.TargetDate': '2026-03-01T00:00:00Z', 'Microsoft.VSTS.Common.ClosedDate': '2026-03-11T10:00:00Z' });
+  assert.equal(done.durationDays, 69);
+  assert.equal(done.plannedDays, 59);
+  assert.equal(done.delayDays, 10);
+  const open = epicDates({ 'System.State': 'In Progress', 'Microsoft.VSTS.Scheduling.StartDate': '2026-11-01T00:00:00Z', 'Microsoft.VSTS.Scheduling.TargetDate': '2026-12-31T00:00:00Z' }, new Date('2026-12-01T00:00:00Z'));
+  assert.equal(open.endDate, null);
+  assert.equal(open.durationDays, 30);
+  assert.equal(open.delayDays, -30);
+});

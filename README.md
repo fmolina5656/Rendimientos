@@ -21,6 +21,7 @@ La navegación va de lo general a lo particular:
 - **Calidad de la carga**: Tasks sin programa, sin cliente, sin horas, sin estimación o fuera de sprint → por equipo → por persona → Tasks a corregir.
 - **Proyección por programa**: para cada programa activo, total de horas proyectado al ritmo actual, valor hora final proyectado vs. vendido, desvío y fecha estimada de fin → detalle del programa (que también muestra su proyección).
 - **Precisión de estimación**: horas reales vs. estimadas por persona o por tipo de Task (Activity), con el % de Tasks dentro de ±20%, filtrable por equipo → detalle con sus Tasks más desviadas.
+- **Rapidez**: días que lleva cada Task (mediana, % cerradas en una semana, % de más de 2 semanas) por persona → detalle con distribución, por tipo de Task, programas en los que trabajó y Tasks que más tardaron. Pestaña Programas: inicio, fin objetivo, fin real, días y demora de cada Epic, con quién trabajó. El detalle de cada programa muestra sus plazos.
 
 **Exportar.** Los botones Excel y PDF arriba a la derecha exportan la vista actual. El Excel trae una hoja Resumen con los KPIs, una hoja por tabla o grilla de tarjetas (con números reales, no texto) y una hoja con los datos de cada gráfico. El PDF usa la impresión del navegador en A4 apaisado, sin la barra lateral ni los controles.
 
@@ -43,6 +44,8 @@ Arriba se elige el período (4, 8, 12 semanas, 6 meses o **Personalizado**, con 
 | Total proyectado | El peor escenario entre `Completed + Remaining` del Epic y `Completed ÷ % de avance`. Valor hora final = `Revenue ÷ total proyectado`. |
 | Ritmo / fin estimado | Horas cerradas del programa por semana en las últimas 8 semanas; fin = horas que faltan ÷ ritmo. |
 | Precisión | Tasks cerradas con `Completed Work` y `Original Estimate`: real ÷ estimado; "dentro" = desvío de ±20% o menos. Tipo = `Activity` del Task. |
+| Días por Task | De `Activated Date` (paso a In Progress) a `Closed Date`. Si falta (pasa en ~64% de los Tasks), desde `Start Date` del Task, que suele ser el inicio del sprint. Días corridos. |
+| Plazos de programa | `Start Date` del Epic (o `Activated Date` / creación) a `Closed Date`, contra `Target Date`. A tiempo = cerrado en la fecha objetivo o antes. |
 
 ## Correr localmente
 

@@ -558,6 +558,7 @@ function viewProgram(id) {
         ms,
         { empty: 'Este programa no tiene hitos.' }
       )}</div>
+      ${plazosCard(e)}
       ${projectionCard(e)}
       ${blocks.html}
       ${e ? `<p class="muted small" style="margin-top:12px">${adoLink(e.id, 'Abrir el Epic en Azure DevOps')}</p>` : ''}`;
@@ -814,4 +815,187 @@ function viewPrecision(kind, key) {
     label: 'Desvío', data: top.map((r) => Math.round((r.q.ratio - 1) * 100)),
     color: top.map((r) => (r.q.ratio > 1 ? '--series-8' : '--series-1')),
   }], { horizontal: true, unit: '%', onClick: (i) => (location.hash = `#/precision/${state.precDim}/${enc(top[i].k)}`) });
+}
+
+// ---------- Rapidez: días que lleva un Task y un programa ----------
+function quantile(xs, q) {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  const i = (s.length - 1) * q;
+  const lo = Math.floor(i);
+  return s[lo] + (s[Math.ceil(i)] - s[lo]) * (i - lo);
+}
+function speedOf(tasks) {
+  const ts = tasks.filter((t) => t.days != null);
+  const d = ts.map((t) => t.days);
+  return {
+    n: ts.length,
+    median: quantile(d, 0.5),
+    p75: quantile(d, 0.75),
+    inWeek: ts.length ? ts.filter((t) => t.days <= 7).length / ts.length : null,
+    slow: ts.length ? ts.filter((t) => t.days > 14).length / ts.length : null,
+    real: ts.length ? ts.filter((t) => t.daysSource === 'activado').length / ts.length : null,
+  };
+}
+const daysHtml = (v) => (v == null ? '–' : `${nf1.format(v)} d`);
+const daysCls = (v, good = 3, bad = 7) => (v == null ? '–' : `<span class="${v <= good ? 'good' : v > bad ? 'bad' : 'warn'}">${nf1.format(v)} d</span>`);
+function epicPlazo(e) {
+  if (!e.targetDate) return e.endDate ? status('warn', 'Sin fecha objetivo') : status('warn', 'En curso, sin objetivo');
+  if (e.endDate) return e.delayDays <= 0 ? status('good', 'A tiempo') : status('bad', `${nf0.format(e.delayDays)} d tarde`);
+  return e.delayDays > 0 ? status('crit', `Vencido hace ${nf0.format(e.delayDays)} d`) : status('good', `En curso, faltan ${nf0.format(-e.delayDays)} d`);
+}
+function plazosCard(e) {
+  if (!e.startDate) return '';
+  return `<div class="card" style="margin-bottom:16px"><div class="card-head"><h2>Plazos</h2><span class="muted small">${epicPlazo(e)}</span></div>
+    ${kpis([
+      ['Inicio', esc(e.startDate), 'fecha de inicio del Epic'],
+      ['Fin objetivo', esc(e.targetDate || '–'), e.plannedDays != null ? `${nf0.format(e.plannedDays)} días planificados` : ''],
+      ['Fin real', esc(e.endDate || 'en curso'), e.endDate ? '' : 'todavía abierto'],
+      [e.endDate ? 'Días que llevó' : 'Días transcurridos', nf0.format(e.durationDays ?? 0), e.plannedDays ? `${pct(e.durationDays / e.plannedDays)} de lo planificado` : ''],
+    ])}</div>`;
+}
+// Personas que trabajaron en cada Epic (Tasks cerradas cargadas en la app).
+function peopleByEpic() {
+  const m = new Map();
+  for (const t of M.tasks) {
+    if (!t.epic) continue;
+    if (!m.has(t.epic)) m.set(t.epic, new Map());
+    const pm = m.get(t.epic);
+    pm.set(t.person, (pm.get(t.person) || 0) + t.hours);
+  }
+  return m;
+}
+
+function viewSpeed(kind, key) {
+  renderNav('speed');
+  const p = period();
+  state.speedTeam ??= '';
+  state.speedDim ??= 'persona';
+  const inTeam = (t) => !state.speedTeam || t.team === state.speedTeam;
+  const base = M.tasks.filter((t) => p.set.has(t.week) && billingOk(t) && inTeam(t) && t.days != null);
+  const teams = [...new Set(M.tasks.map((t) => t.team).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  const teamSel = `<select id="speed-team"><option value="">Todos los equipos</option>${teams.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}</select>`;
+  const bindTeam = () => { $('#speed-team').value = state.speedTeam; $('#speed-team').addEventListener('change', (e) => { state.speedTeam = e.target.value; route(); }); };
+  const note = `Días corridos desde que el Task pasó a In Progress hasta que se cerró (si no tiene esa fecha, desde su fecha de inicio). Tasks cerradas en ${p.label}.`;
+  const pbe = peopleByEpic();
+
+  if (kind === 'persona' && key != null) {
+    const ts = base.filter((t) => t.person === key);
+    const s = speedOf(ts);
+    const all = speedOf(base);
+    const name = personName(key);
+    setHeader(`Rapidez: ${name}`, note, [['Rapidez', '#/rapidez'], [name]]);
+    const buckets = [['≤ 1 día', 0, 1], ['1–3 días', 1, 3], ['3–7 días', 3, 7], ['1–2 semanas', 7, 14], ['más de 2 semanas', 14, Infinity]];
+    const byAct = [...new Set(ts.map((t) => t.activity || ''))].map((a) => ({ a, s: speedOf(ts.filter((t) => (t.activity || '') === a)) })).sort((x, y) => y.s.n - x.s.n);
+    const slowest = [...ts].sort((a, b) => b.days - a.days).slice(0, 50);
+    const projects = [...pbe].filter(([, pm]) => pm.has(key)).map(([id, pm]) => ({ e: epicById.get(id), h: pm.get(key) })).filter((r) => r.e && r.e.startDate).sort((a, b) => b.h - a.h);
+    $('#view').innerHTML = `
+      <div class="toolbar">${teamSel}</div>
+      ${kpis([
+        ['Mediana por Task', daysCls(s.median), `general: ${daysHtml(all.median)}`],
+        ['Cerradas en una semana o menos', pct(s.inWeek), `${nf0.format(s.n)} Tasks`],
+        ['Más de 2 semanas', pct(s.slow), `general: ${pct(all.slow)}`],
+        ['Con fecha real de In Progress', pct(s.real), 'el resto usa la fecha de inicio'],
+      ])}
+      <div class="grid cols-2" style="margin-bottom:16px">
+        ${chartCard('c-speed-hist', 'Cuántos días llevaron sus Tasks', 'cantidad de Tasks', 260)}
+        <div class="card"><div class="card-head"><h2>Por tipo de Task</h2></div>${table(
+          [['Tipo', 'text', (r) => esc(r.a || 'Sin tipo')], ['Tasks', '', (r) => nf0.format(r.s.n)], ['Mediana', '', (r) => daysCls(r.s.median)], ['≤ 1 semana', '', (r) => pct(r.s.inWeek)]],
+          byAct
+        )}</div>
+      </div>
+      <div class="card" style="margin-bottom:16px"><div class="card-head"><h2>Programas en los que trabajó</h2><span class="muted small">Clic para ver el programa · horas de todo el año cargado</span></div>${table(
+        [['Programa', 'text wrap', (r) => esc(r.e.title)], ['Sus horas', '', (r) => `${nf0.format(r.h)} h`], ['Inicio', 'text', (r) => esc(r.e.startDate)], ['Fin objetivo', 'text', (r) => esc(r.e.targetDate || '–')], ['Fin real', 'text', (r) => esc(r.e.endDate || 'en curso')], ['Plazo', 'text', (r) => epicPlazo(r.e)]],
+        projects,
+        { href: (r) => `#/programa/${r.e.id}`, empty: 'Sin programas asociados.' }
+      )}</div>
+      <div class="card"><div class="card-head"><h2>Tasks que más tardaron</h2><span class="muted small">${slowest.length} de ${ts.length}</span></div>${table(
+        [['Cerrada', 'text', (t) => esc(t.closed)], ['Task', 'text wrap', (t) => adoLink(t.id, t.title || t.id)], ['Programa', 'text wrap', (t) => esc(t.epic ? epicName(t.epic) : '–')], ['Días', '', (t) => daysCls(t.days)], ['Desde', 'text', (t) => (t.daysSource === 'activado' ? 'In Progress' : 'fecha de inicio')], ['Horas', '', (t) => nf1.format(t.hours)]],
+        slowest
+      )}</div>`;
+    bindTeam();
+    const counts = buckets.map(([, lo, hi]) => ts.filter((t) => t.days > lo - (lo === 0 ? 1 : 0) && t.days <= hi).length);
+    barChart($('#c-speed-hist'), buckets.map((b) => b[0]), [{ label: 'Tasks', data: counts, color: '--series-1' }], { unit: '' });
+    return;
+  }
+
+  setHeader('Rapidez', state.speedDim === 'persona' ? note : `Días que llevó cada programa: de su fecha de inicio a su cierre (o a hoy si sigue abierto), contra la fecha objetivo. Programas cerrados en ${p.label} y programas abiertos.`);
+  const s = speedOf(base);
+  const toolbar = `<div class="toolbar"><div class="seg" id="speed-dim"><button data-v="persona">Tasks por persona</button><button data-v="programa">Programas</button></div>${teamSel}</div>`;
+  const bindDim = () => document.querySelectorAll('#speed-dim button').forEach((b) => {
+    b.setAttribute('aria-pressed', String(b.dataset.v === state.speedDim));
+    b.addEventListener('click', () => { state.speedDim = b.dataset.v; route(); });
+  });
+
+  if (state.speedDim === 'programa') {
+    const first = p.weeks[0];
+    const last = new Date(Date.parse(p.weeks[p.weeks.length - 1]) + 6 * 86400000).toISOString().slice(0, 10);
+    const teamEpics = state.speedTeam ? new Set(M.tasks.filter((t) => t.team === state.speedTeam && t.epic).map((t) => t.epic)) : null;
+    const rows = M.epics
+      .filter((e) => e.startDate && e.state !== 'Removed' && (!teamEpics || teamEpics.has(e.id)))
+      .filter((e) => (e.endDate ? e.endDate >= first && e.endDate <= last : true))
+      .map((e) => ({ e, people: [...(pbe.get(e.id) || new Map())].sort((a, b) => b[1] - a[1]) }))
+      .sort((a, b) => (b.e.delayDays ?? -1e9) - (a.e.delayDays ?? -1e9));
+    const closed = rows.filter((r) => r.e.endDate);
+    const withTarget = closed.filter((r) => r.e.targetDate);
+    const onTime = withTarget.filter((r) => r.e.delayDays <= 0).length;
+    const overdue = rows.filter((r) => !r.e.endDate && r.e.delayDays > 0);
+    const late = withTarget.filter((r) => r.e.delayDays > 0).map((r) => r.e.delayDays);
+    const top = rows.filter((r) => r.e.delayDays > 0).slice(0, 15);
+    $('#view').innerHTML = `${toolbar}
+      ${kpis([
+        ['Cerrados a tiempo', pct(withTarget.length ? onTime / withTarget.length : null), `${onTime} de ${withTarget.length} programas cerrados con fecha objetivo`],
+        ['Demora mediana de los tardíos', late.length ? `${nf0.format(quantile(late, 0.5))} d` : '–', `${late.length} programas cerrados tarde`],
+        ['Duración mediana', closed.length ? `${nf0.format(quantile(closed.map((r) => r.e.durationDays), 0.5))} d` : '–', 'programas cerrados'],
+        ['Abiertos y vencidos', nf0.format(overdue.length), 'pasaron su fecha objetivo'],
+      ])}
+      ${top.length ? chartCard('c-speed', `Días de demora: los ${top.length} más atrasados`, 'Clic en un programa para ver el detalle', Math.max(240, top.length * 26)) : ''}
+      <div class="card"><div class="card-head"><h2>Programas</h2><span class="muted small">Clic para ver el detalle del programa</span></div>${table(
+        [
+          ['Programa', 'text wrap', (r) => esc(r.e.title)],
+          ['Inicio', 'text', (r) => esc(r.e.startDate)], ['Fin objetivo', 'text', (r) => esc(r.e.targetDate || '–')], ['Fin real', 'text', (r) => esc(r.e.endDate || 'en curso')],
+          ['Días', '', (r) => nf0.format(r.e.durationDays ?? 0)], ['Planificados', '', (r) => (r.e.plannedDays != null ? nf0.format(r.e.plannedDays) : '–')],
+          ['Plazo', 'text', (r) => epicPlazo(r.e)],
+          ['Quién trabajó', 'text wrap', (r) => esc(r.people.slice(0, 3).map(([k]) => personName(k)).join(', ') + (r.people.length > 3 ? ` y ${r.people.length - 3} más` : ''))],
+        ],
+        rows,
+        { href: (r) => `#/programa/${r.e.id}`, empty: 'Sin programas en este período.' }
+      )}</div>`;
+    bindDim();
+    bindTeam();
+    if (top.length) {
+      barChart($('#c-speed'), top.map((r) => r.e.title), [{ label: 'Días de demora', data: top.map((r) => r.e.delayDays), color: '--series-8' }], {
+        horizontal: true, unit: 'd', onClick: (i) => (location.hash = `#/programa/${top[i].e.id}`),
+      });
+    }
+    return;
+  }
+
+  const rows = [...new Set(base.map((t) => t.person))]
+    .map((k) => ({ k, team: [...new Set(base.filter((t) => t.person === k).map((t) => t.team))].join(', '), s: speedOf(base.filter((t) => t.person === k)) }))
+    .filter((r) => r.s.n >= 3)
+    .sort((a, b) => b.s.median - a.s.median);
+  const top = rows.slice(0, 20);
+  $('#view').innerHTML = `${toolbar}
+    ${kpis([
+      ['Mediana por Task', daysCls(s.median), `${nf0.format(s.n)} Tasks cerradas`],
+      ['Cerradas en una semana o menos', pct(s.inWeek), ''],
+      ['Más de 2 semanas', pct(s.slow), 'Tasks que se arrastraron'],
+      ['Con fecha real de In Progress', pct(s.real), 'el resto usa la fecha de inicio del Task'],
+    ])}
+    ${chartCard('c-speed', `Días por Task (mediana): las ${top.length} personas más lentas`, 'Clic en una persona para ver su detalle', Math.max(240, top.length * 26))}
+    <div class="card">${table(
+      [
+        ['Persona', 'text', (r) => esc(personName(r.k))], ['Equipo', 'text', (r) => esc(r.team)], ['Tasks', '', (r) => nf0.format(r.s.n)],
+        ['Mediana', '', (r) => daysCls(r.s.median)], ['El 75% en', '', (r) => daysHtml(r.s.p75)], ['≤ 1 semana', '', (r) => pct(r.s.inWeek)], ['> 2 semanas', '', (r) => pct(r.s.slow)],
+        ['Fecha real', '', (r) => pct(r.s.real)],
+      ],
+      rows,
+      { href: (r) => `#/rapidez/persona/${enc(r.k)}`, empty: 'Sin Tasks cerradas en este período.' }
+    )}<p class="muted small">Se muestran personas con al menos 3 Tasks. "Fecha real" = % de sus Tasks con fecha de paso a In Progress; si es baja, los días reflejan sobre todo el largo del sprint.</p></div>`;
+  bindDim();
+  bindTeam();
+  barChart($('#c-speed'), top.map((r) => personName(r.k)), [{ label: 'Mediana de días', data: top.map((r) => quantile([...base.filter((t) => t.person === r.k).map((t) => t.days)], 0.5)), color: '--series-1' }], {
+    horizontal: true, unit: 'd', onClick: (i) => (location.hash = `#/rapidez/persona/${enc(top[i].k)}`),
+  });
 }
