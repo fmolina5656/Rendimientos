@@ -7,6 +7,7 @@ const nf0 = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 });
 const nf1 = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 });
 const nf2 = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const pct = (v) => (v == null || !Number.isFinite(v) ? '–' : `${nf0.format(v * 100)}%`);
+const rowData = (o) => `data-row="${esc(JSON.stringify(o))}"`;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const cssVar = (v) => getComputedStyle(document.body).getPropertyValue(v).trim();
 const enc = encodeURIComponent;
@@ -280,7 +281,7 @@ function viewHome() {
     <section class="tiles" style="margin-bottom:16px">
       ${teams
         .map(
-          (tm) => `<a class="tile" href="#/equipo/${enc(tm.name)}">
+          (tm) => `<a class="tile" href="#/equipo/${enc(tm.name)}" ${rowData({ Equipo: tm.name, Unidad: tm.unit, Personas: tm.s.people.size, 'Horas cerradas': Math.round(tm.s.hours), 'h/sem por persona': +tm.s.perPersonWeek.toFixed(1), Facturable: tm.s.billablePct })}>
             <div class="tile-head"><div style="min-width:0"><div class="tile-name">${esc(tm.name)}</div><div class="tile-sub">${esc(tm.unit !== tm.name ? tm.unit : 'Equipo')} · ${tm.s.people.size} personas</div></div></div>
             <div class="tile-stats">
               <div><div class="big">${nf1.format(tm.s.perPersonWeek)} <small>h/sem</small></div><div class="small muted">por persona ${delta(tm.s.perPersonWeek, tm.sp.perPersonWeek)}</div></div>
@@ -353,7 +354,7 @@ function viewTeam(team) {
     <section class="tiles" style="margin-bottom:16px">
       ${shown
         .map(
-          (x) => `<a class="tile" href="#/equipo/${enc(team)}/persona/${enc(x.key)}">
+          (x) => `<a class="tile" href="#/equipo/${enc(team)}/persona/${enc(x.key)}" ${rowData({ Persona: x.name, 'Horas cerradas': Math.round(x.s.hours), 'h/sem': +x.s.perWeek.toFixed(1), 'Semanas con carga': x.s.weeksActive, Semanas: p.weeks.length, 'Real vs. estimado': x.s.accuracy ?? null, 'Cliente principal': x.topClient ? clientName(x.topClient[0]) : '' })}>
             <div class="tile-head">${avatar(x.key)}<div style="min-width:0"><div class="tile-name">${esc(x.name)}</div><div class="tile-sub">${x.topClient ? 'Más horas en ' + esc(clientName(x.topClient[0])) : ''}</div></div></div>
             <div class="tile-stats">
               <div><div class="big">${nf1.format(x.s.perWeek)} <small>h/sem</small></div><div class="small">${delta(x.s.hours, x.sp.hours) || '&nbsp;'}</div></div>
@@ -536,7 +537,7 @@ function route() {
   charts = [];
   const parts = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
   // El período solo aplica a vistas de personas y velocity; clientes y programas usan toda su historia.
-  const timeless = ['valor-hora', 'rentabilidad', 'programa', 'hitos', 'capacidad'].includes(parts[0]);
+  const timeless = ['valor-hora', 'rentabilidad', 'programa', 'hitos', 'capacidad', 'proyeccion'].includes(parts[0]);
   $('.controls').hidden = timeless;
   if (parts[0] === 'equipo' && parts[1] && parts[2] === 'persona' && parts[3]) viewPerson(parts[1], parts[3]);
   else if (parts[0] === 'equipo' && parts[1]) viewTeam(parts[1]);
@@ -546,6 +547,8 @@ function route() {
   else if (parts[0] === 'hitos') viewMilestones();
   else if (parts[0] === 'rentabilidad') viewClients(parts[1]);
   else if (parts[0] === 'programa' && parts[1]) viewProgram(parts[1]);
+  else if (parts[0] === 'proyeccion') viewProjection();
+  else if (parts[0] === 'precision') viewPrecision(parts[1], parts[2]);
   else if (parts[0] === 'calidad') viewQuality(parts[1], parts[2]);
   else viewHome();
 }

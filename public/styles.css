@@ -198,3 +198,24 @@ tr.link:hover td:first-child { color: var(--accent); }
 .status.crit { color: var(--critical); }
 .kpi .value small { font-size: 13px; font-weight: 400; }
 .controls[hidden] { display: none; }
+
+/* Exportar */
+.topbar { position: relative; }
+.export { display: flex; gap: 6px; position: absolute; top: 0; right: 0; }
+.export button { font-size: 12px; padding: 4px 10px; }
+.print-only { display: none; }
+
+@media print {
+  @page { size: A4 landscape; margin: 12mm; }
+  body { background: #fff; padding: 0; }
+  .layout { display: block; }
+  .sidebar, .controls, .export, .toolbar, #refresh, .seg, button { display: none !important; }
+  main { padding: 0; }
+  .print-only { display: block; color: #666; margin-top: 4px; }
+  .card, .kpi, .tile { break-inside: avoid; box-shadow: none; border-color: #ddd; }
+  .table-wrap { max-height: none; overflow: visible; }
+  th { position: static; }
+  .tiles { grid-template-columns: repeat(3, 1fr); }
+  .kpis { grid-template-columns: repeat(5, 1fr); }
+  a.ext { color: inherit; }
+}
