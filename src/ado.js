@@ -37,6 +37,16 @@ export function createAdoClient({ org, project, pat }) {
     return (d.workItems || []).map((w) => w.id);
   }
 
+  // Descendientes (recursivo) de un work item, vía consulta de links.
+  async function descendants(id) {
+    const d = await call(`${base}/_apis/wit/wiql?api-version=${API}`, {
+      query:
+        `SELECT [System.Id] FROM WorkItemLinks WHERE ([Source].[System.Id] = ${Number(id)}) ` +
+        `AND ([System.Links.LinkType] = 'System.LinkTypes.Hierarchy-Forward') MODE (Recursive)`,
+    });
+    return [...new Set((d.workItemRelations || []).filter((r) => r.rel).map((r) => r.target.id))];
+  }
+
   async function getItems(ids, fields, concurrency = 4) {
     const chunks = [];
     for (let i = 0; i < ids.length; i += 200) chunks.push(ids.slice(i, i + 200));
@@ -93,7 +103,7 @@ export function createAdoClient({ org, project, pat }) {
     };
   }
 
-  return { wiql, getItems, iterations, teams, teamCapacity };
+  return { wiql, descendants, getItems, iterations, teams, teamCapacity };
 }
 
 const TASK_FIELDS = [
@@ -151,6 +161,57 @@ const MILESTONE_FIELDS = [
 
 const isoDate = (d) => d.toISOString().slice(0, 10);
 
+// Cadena de padres de un conjunto de work items, hasta llegar al Epic.
+async function parentChain(client, items, parents = new Map()) {
+  let todo = new Set(items.map((t) => t['System.Parent']).filter((p) => p && !parents.has(p)));
+  while (todo.size) {
+    const got = await client.getItems([...todo], PARENT_FIELDS);
+    for (const g of got) parents.set(g['System.Id'], g);
+    todo = new Set(
+      got
+        .filter((g) => g['System.WorkItemType'] !== 'Epic')
+        .map((g) => g['System.Parent'])
+        .filter((p) => p && !parents.has(p))
+    );
+  }
+  return parents;
+}
+
+// WIQL que se parte por años si el resultado supera el límite de 20.000 ids.
+async function wiqlByYears(client, where, dateField = 'Microsoft.VSTS.Common.ClosedDate') {
+  try {
+    return await client.wiql(`SELECT [System.Id] FROM WorkItems WHERE ${where}`);
+  } catch (err) {
+    if (!/VS402337/.test(err.message)) throw err;
+  }
+  const ids = [];
+  for (let y = 2015; y <= new Date().getUTCFullYear(); y++) {
+    ids.push(...(await client.wiql(`SELECT [System.Id] FROM WorkItems WHERE ${where} AND [${dateField}] >= '${y}-01-01' AND [${dateField}] < '${y + 1}-01-01'`)));
+  }
+  return ids;
+}
+
+const wiqlString = (s) => `'${String(s).replace(/'/g, "''")}'`;
+
+// Historia completa (todas las Tasks cerradas, sin límite de fechas) de un cliente o de un Epic.
+export async function history(client, { clientNames, epicId }) {
+  let ids;
+  if (epicId) {
+    const desc = await client.descendants(epicId);
+    const items = await client.getItems(desc, ['System.Id', 'System.WorkItemType', 'System.State']);
+    ids = items.filter((i) => ['Task', 'Bug'].includes(i['System.WorkItemType']) && i['System.State'] === 'Done').map((i) => i['System.Id']);
+  } else {
+    ids = await wiqlByYears(
+      client,
+      `[System.TeamProject] = @project AND [System.WorkItemType] IN ('Task','Bug') AND [System.State] = 'Done' ` +
+        `AND [Custom.Client] IN (${clientNames.map(wiqlString).join(',')})`
+    );
+  }
+  const tasks = await client.getItems(ids, TASK_FIELDS);
+  const parents = await parentChain(client, tasks);
+  return { tasks, parents: [...parents.values()] };
+}
+
 // Trae todo lo necesario para las métricas.
 export async function extract(client, { lookbackDays = 182, log = () => {} } = {}) {
   const today = new Date();
@@ -179,19 +240,7 @@ export async function extract(client, { lookbackDays = 182, log = () => {} } = {
   const open = await client.getItems(openIds, OPEN_FIELDS);
   log(`tasks abiertas: ${open.length}`);
 
-  // Cadena de padres hasta llegar al Epic.
-  const parents = new Map();
-  let todo = new Set([...tasks, ...open].map((t) => t['System.Parent']).filter(Boolean));
-  while (todo.size) {
-    const got = await client.getItems([...todo], PARENT_FIELDS);
-    for (const g of got) parents.set(g['System.Id'], g);
-    todo = new Set(
-      got
-        .filter((g) => g['System.WorkItemType'] !== 'Epic')
-        .map((g) => g['System.Parent'])
-        .filter((p) => p && !parents.has(p))
-    );
-  }
+  const parents = await parentChain(client, [...tasks, ...open]);
 
   const epicIds = [...parents.values()]
     .filter((p) => p['System.WorkItemType'] === 'Epic')

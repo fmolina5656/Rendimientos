@@ -43,8 +43,11 @@ function barChart(canvas, labels, datasets, { horizontal = false, unit = 'h', on
         indexAxis: horizontal ? 'y' : 'x',
         maintainAspectRatio: false,
         animation: false,
-        interaction: { mode: 'index', intersect: false },
-        onClick: onClick ? (_, els) => els.length && onClick(els[0].index) : undefined,
+        // En barras horizontales el índice se busca sobre el eje Y; con el eje X por defecto
+        // el clic abría la categoría equivocada.
+        interaction: { mode: 'index', intersect: false, axis: horizontal ? 'y' : 'x' },
+        // Se navega después del evento: si el gráfico se destruye dentro de su propio handler, Chart.js falla.
+        onClick: onClick ? (_, els) => { if (els.length) { const i = els[0].index; setTimeout(() => onClick(i)); } } : undefined,
         onHover: onClick ? (e, els) => (e.native.target.style.cursor = els.length ? 'pointer' : 'default') : undefined,
         scales: horizontal ? { x: valueAxis, y: catAxis } : { x: catAxis, y: valueAxis },
         plugins: {
@@ -366,9 +369,6 @@ function viewMilestones() {
 
 // ---------- 4. Rentabilidad por cliente ----------
 function clientRows() {
-  const p = period();
-  const hours = new Map();
-  for (const t of M.tasks) if (p.set.has(t.week) && billingOk(t)) hours.set(t.client, (hours.get(t.client) || 0) + t.hours);
   const by = new Map();
   for (const e of M.epics) {
     if (!(e.revenue > 0 && e.soldHours > 0 && e.realHours > 0) || e.currency !== 'USD') continue;
@@ -377,7 +377,7 @@ function clientRows() {
     c.revenue += e.revenue; c.sold += e.soldHours; c.real += e.realHours; c.programs.push(e);
   }
   return [...by.values()].map((c) => ({
-    ...c, name: clientName(c.client), rateSold: c.revenue / c.sold, rateReal: c.revenue / c.real, dev: c.sold / c.real - 1, recent: hours.get(c.client) || 0,
+    ...c, name: clientName(c.client), rateSold: c.revenue / c.sold, rateReal: c.revenue / c.real, dev: c.sold / c.real - 1,
   }));
 }
 const devHtml = (v) => {
@@ -408,7 +408,7 @@ function viewClients(client) {
         ['Cliente', 'text', (r) => esc(r.name)], ['Programas', '', (r) => r.programs.length], ['Revenue', '', (r) => nf0.format(r.revenue)],
         ['Horas vend.', '', (r) => nf0.format(r.sold)], ['Horas reales', '', (r) => nf0.format(r.real)],
         ['Valor hora vend.', '', (r) => nf2.format(r.rateSold)], ['Valor hora real', '', (r) => nf2.format(r.rateReal)],
-        ['Desvío', '', (r) => devHtml(r.dev)], ['Horas recientes', '', (r) => (r.recent ? nf0.format(r.recent) : '–')],
+        ['Desvío', '', (r) => devHtml(r.dev)],
       ],
       [...rows].sort((a, b) => b.revenue - a.revenue),
       { href: (r) => `#/rentabilidad/${enc(r.client)}` }
@@ -418,43 +418,150 @@ function viewClients(client) {
     color: top.map((r) => (r.dev < 0 ? '--series-8' : '--series-1')),
   }], { horizontal: true, unit: '%', onClick: (i) => (location.hash = `#/rentabilidad/${enc(top[i].client)}`) });
 }
-function viewClient(client, r) {
-  const p = period();
-  const name = clientName(client);
-  setHeader(name, 'Rentabilidad, programas, hitos y quién trabaja para este cliente', [['Rentabilidad', '#/rentabilidad'], [name]]);
-  const progs = M.epics.filter((e) => e.client === client).sort((a, b) => b.revenue - a.revenue);
-  const work = M.tasks.filter((t) => t.client === client && p.set.has(t.week) && billingOk(t));
-  const ms = milestoneRows().filter((m) => m.client === client && m.st !== 'logrado');
-  $('#view').innerHTML = `
-    ${kpis([
-      ['Revenue', r ? nf0.format(r.revenue) : '–', `${progs.length} programas`],
-      ['Valor hora vendido', r ? nf2.format(r.rateSold) : '–', ''],
-      ['Valor hora real', r ? nf2.format(r.rateReal) : '–', ''],
-      ['Desvío', r ? devHtml(r.dev) : '–', 'real vs. vendido'],
-      [`Horas últimas ${p.weeks.length} sem`, nf0.format(work.reduce((a, t) => a + t.hours, 0)), `${new Set(work.map((t) => t.person)).size} personas`],
-    ])}
-    <div class="card" style="margin-bottom:16px"><div class="card-head"><h2>Programas</h2></div>${table(
-      [
-        ['Programa', 'text wrap', (e) => adoLink(e.id, e.title)], ['Estado', 'text', (e) => esc(e.state)], ['Revenue', '', (e) => (e.revenue ? nf0.format(e.revenue) : '–')],
-        ['Horas vend.', '', (e) => nf0.format(e.soldHours)], ['Horas reales', '', (e) => nf0.format(e.realHours)],
-        ['Valor hora vend.', '', (e) => (e.rateSold ? nf2.format(e.rateSold) : '–')], ['Valor hora real', '', (e) => (e.rateReal ? nf2.format(e.rateReal) : '–')],
-        ['Desvío', '', (e) => devHtml(e.rateDeviation)], ['Avance', '', (e) => (e.progress ? e.progress + '%' : '–')],
-      ],
-      progs
-    )}</div>
+// ---------- Historia completa (cliente / programa) ----------
+const histCache = new Map();
+async function loadHistory(kind, key) {
+  const k = `${kind}:${key}`;
+  if (!histCache.has(k)) {
+    histCache.set(k, fetch(`api/history/${kind}/${enc(key)}`).then(async (r) => {
+      const d = await r.json();
+      if (!r.ok) { histCache.delete(k); throw new Error(d.error || r.statusText); }
+      return d;
+    }));
+  }
+  return histCache.get(k);
+}
+// Pinta una vista que depende de la historia: muestra "cargando" y descarta la respuesta si el usuario ya navegó a otra parte.
+async function withHistory(kind, key, paint) {
+  const hash = location.hash;
+  $('#view').innerHTML = '<div class="empty">Trayendo la historia completa desde Azure DevOps…</div>';
+  try {
+    const h = await loadHistory(kind, key);
+    if (location.hash !== hash) return;
+    paint(h);
+  } catch (err) {
+    if (location.hash === hash) $('#view').innerHTML = `<div class="empty">No se pudo traer la historia: ${esc(err.message)}</div>`;
+  }
+}
+function monthsOf(tasks) {
+  const ms = [...new Set(tasks.map((t) => t.month).filter(Boolean))].sort();
+  if (!ms.length) return [];
+  const out = [];
+  for (let d = new Date(ms[0] + '-01T00:00:00Z'); d.toISOString().slice(0, 7) <= ms[ms.length - 1]; d.setUTCMonth(d.getUTCMonth() + 1)) out.push(d.toISOString().slice(0, 7));
+  return out;
+}
+const hName = (h, k) => h.people[k] || personName(k) || k || 'Sin asignar';
+function historyBlocks(h, tasks, { chartId, extraTitle = '' }) {
+  const months = monthsOf(tasks);
+  const sel = state.histMonth && months.includes(state.histMonth) ? state.histMonth : null;
+  const shown = (sel ? tasks.filter((t) => t.month === sel) : tasks).sort((a, b) => b.closed.localeCompare(a.closed));
+  const html = `
+    ${chartCard(chartId, `Horas cargadas por mes${extraTitle}`, 'Toda la historia · clic en un mes para ver sus Tasks')}
     <div class="grid cols-2" style="margin-bottom:16px">
-      <div class="card"><div class="card-head"><h2>Quién trabaja para ${esc(name)}</h2><span class="muted small">últimas ${p.weeks.length} semanas</span></div>${barList(sumBy(work, (t) => t.person), { name: personName, href: (k) => { const tm = sumBy(work.filter((t) => t.person === k), (t) => t.team)[0][0]; return `#/equipo/${enc(tm)}/persona/${enc(k)}`; } })}</div>
-      <div class="card"><div class="card-head"><h2>Equipos</h2></div>${barList(sumBy(work, (t) => t.team), { href: (k) => `#/equipo/${enc(k)}` })}</div>
+      <div class="card"><div class="card-head"><h2>Personas</h2><span class="muted small">${sel ? 'en ' + sel : 'toda la historia'}</span></div>${barList(sumBy(shown, (t) => t.person), { name: (k) => hName(h, k), limit: 10 })}</div>
+      <div class="card"><div class="card-head"><h2>Equipos</h2><span class="muted small">${sel ? 'en ' + sel : 'toda la historia'}</span></div>${barList(sumBy(shown, (t) => t.team), { href: (k) => `#/equipo/${enc(k)}` })}</div>
     </div>
-    <div class="card"><div class="card-head"><h2>Hitos pendientes</h2></div>${table(
+    <div class="card"><div class="card-head"><h2>Tasks cerradas ${sel ? `en ${sel} <button class="ghost small" id="hist-clear">Ver todas ✕</button>` : ''}</h2><span class="muted small">${shown.length > 200 ? `200 más recientes de ${nf0.format(shown.length)}` : `${nf0.format(shown.length)} Tasks`}</span></div>${table(
       [
-        ['Estado', 'text', (m) => { const [k, l] = MS_LABEL[m.st]; return k ? status(k, l) : `<span class="pill">${l}</span>`; }],
-        ['Hito', 'text wrap', (m) => adoLink(m.id, m.title)], ['Monto', '', (m) => `${nf0.format(m.amount)} <small class="muted">${esc(m.currency)}</small>`],
-        ['Comprometido', '', (m) => esc(m.committed || '–')],
+        ['Cerrada', 'text', (t) => esc(t.closed)], ['Task', 'text wrap', (t) => adoLink(t.id, t.title || t.id)],
+        ['Persona', 'text', (t) => esc(hName(h, t.person))], ['Equipo', 'text', (t) => esc(t.team)],
+        ['Programa', 'text wrap', (t) => (t.epic ? `<a class="ext" href="#/programa/${t.epic}">${esc(h.epics[t.epic] || epicName(t.epic))}</a>` : '–')],
+        ['Horas', '', (t) => nf1.format(t.hours)],
       ],
-      ms.sort((a, b) => (a.committed || '9').localeCompare(b.committed || '9')),
-      { empty: 'No hay hitos pendientes.' }
+      shown.slice(0, 200)
     )}</div>`;
+  const after = () => {
+    const byM = new Map();
+    for (const t of tasks) byM.set(t.month, (byM.get(t.month) || 0) + t.hours);
+    barChart($(`#${chartId}`), months.map((m) => `${m.slice(5)}/${m.slice(2, 4)}`), [{
+      label: 'Horas', data: months.map((m) => byM.get(m) || 0),
+      color: months.map((m) => (sel && m !== sel ? '--other' : '--series-1')),
+    }], { onClick: (i) => { state.histMonth = months[i] === sel ? null : months[i]; route(); } });
+    $('#hist-clear')?.addEventListener('click', () => { state.histMonth = null; route(); });
+  };
+  return { html, after };
+}
+const sumH = (tasks) => tasks.reduce((a, t) => a + t.hours, 0);
+const span = (tasks) => {
+  const d = tasks.map((t) => t.closed).filter(Boolean).sort();
+  return d.length ? `${d[0]} al ${d[d.length - 1]}` : 'sin Tasks cerradas';
+};
+
+function viewClient(client, r) {
+  const name = clientName(client);
+  setHeader(name, 'Toda la historia del cliente: no depende del período elegido', [['Rentabilidad', '#/rentabilidad'], [name]]);
+  withHistory('client', client, (h) => {
+    const progs = M.epics.filter((e) => e.client === client).sort((a, b) => b.revenue - a.revenue);
+    const byEpic = new Map();
+    for (const t of h.tasks) if (t.epic) byEpic.set(t.epic, (byEpic.get(t.epic) || 0) + t.hours);
+    const ms = milestoneRows().filter((m) => m.client === client && m.st !== 'logrado');
+    const blocks = historyBlocks(h, h.tasks, { chartId: 'c-hist' });
+    $('#view').innerHTML = `
+      ${kpis([
+        ['Revenue', r ? `${nf0.format(r.revenue)} <small class="muted">USD</small>` : '–', `${progs.length} programas`],
+        ['Valor hora vendido', r ? nf2.format(r.rateSold) : '–', 'Revenue ÷ horas vendidas'],
+        ['Valor hora real', r ? nf2.format(r.rateReal) : '–', 'Revenue ÷ horas reales'],
+        ['Desvío', r ? devHtml(r.dev) : '–', 'real vs. vendido'],
+        ['Horas cargadas', nf0.format(sumH(h.tasks)), `${nf0.format(h.tasks.length)} Tasks · ${span(h.tasks)}`],
+      ])}
+      <div class="card" style="margin-bottom:16px"><div class="card-head"><h2>Programas</h2><span class="muted small">Clic para ver el detalle del programa</span></div>${table(
+        [
+          ['Programa', 'text wrap', (e) => esc(e.title)], ['Estado', 'text', (e) => esc(e.state)],
+          ['Revenue', '', (e) => (e.revenue ? `${nf0.format(e.revenue)} <small class="muted">${esc(e.currency)}</small>` : '–')],
+          ['Horas vend.', '', (e) => nf0.format(e.soldHours)], ['Horas reales', '', (e) => nf0.format(e.realHours)],
+          ['Valor hora vend.', '', (e) => (e.rateSold ? nf2.format(e.rateSold) : '–')], ['Valor hora real', '', (e) => (e.rateReal ? nf2.format(e.rateReal) : '–')],
+          ['Desvío', '', (e) => devHtml(e.rateDeviation)], ['Horas en Tasks', '', (e) => (byEpic.get(e.id) ? nf0.format(byEpic.get(e.id)) : '–')],
+          ['Avance', '', (e) => (e.progress ? e.progress + '%' : '–')],
+        ],
+        progs,
+        { href: (e) => `#/programa/${e.id}` }
+      )}</div>
+      ${blocks.html}
+      <div class="card" style="margin-top:16px"><div class="card-head"><h2>Hitos pendientes</h2></div>${table(
+        [
+          ['Estado', 'text', (m) => { const [k, l] = MS_LABEL[m.st]; return k ? status(k, l) : `<span class="pill">${l}</span>`; }],
+          ['Hito', 'text wrap', (m) => adoLink(m.id, m.title)], ['Monto', '', (m) => `${nf0.format(m.amount)} <small class="muted">${esc(m.currency)}</small>`],
+          ['Comprometido', '', (m) => esc(m.committed || '–')],
+        ],
+        ms.sort((a, b) => (a.committed || '9').localeCompare(b.committed || '9')),
+        { empty: 'No hay hitos pendientes.' }
+      )}</div>`;
+    blocks.after();
+  });
+}
+
+function viewProgram(id) {
+  renderNav('finance');
+  const e = epicById.get(Number(id));
+  const title = e?.title || `Programa ${id}`;
+  setHeader(title, `${e ? esc(clientName(e.client)) + ' · ' : ''}Toda la historia del programa: no depende del período elegido`,
+    [['Valor hora por programa', '#/valor-hora'], ...(e?.client ? [[clientName(e.client), `#/rentabilidad/${enc(e.client)}`]] : []), [title]]);
+  withHistory('epic', id, (h) => {
+    const ms = milestoneRows().filter((m) => m.epic === Number(id)).sort((a, b) => (a.committed || '9').localeCompare(b.committed || '9'));
+    const blocks = historyBlocks(h, h.tasks, { chartId: 'c-hist' });
+    const msAmount = ms.reduce((a, m) => a + m.amount, 0);
+    $('#view').innerHTML = `
+      ${kpis([
+        ['Revenue', e?.revenue ? `${nf0.format(e.revenue)} <small class="muted">${esc(e.currency)}</small>` : '–', e?.programType || e?.serviceType || ''],
+        ['Valor hora vendido', e?.rateSold ? nf2.format(e.rateSold) : '–', `${nf0.format(e?.soldHours || 0)} h vendidas`],
+        ['Valor hora real', e?.rateReal ? nf2.format(e.rateReal) : '–', `${nf0.format(e?.realHours || 0)} h reales (Epic)`],
+        ['Desvío', devHtml(e?.rateDeviation), 'real vs. vendido'],
+        ['Horas en Tasks cerradas', nf0.format(sumH(h.tasks)), `${nf0.format(h.tasks.length)} Tasks · ${span(h.tasks)}`],
+        ['Avance', e?.progress ? `${e.progress}%` : '–', e ? esc(e.state) : ''],
+      ])}
+      <div class="card" style="margin-bottom:16px"><div class="card-head"><h2>Hitos</h2><span class="muted small">${ms.length} hitos · ${nf0.format(msAmount)} en total</span></div>${table(
+        [
+          ['Estado', 'text', (m) => { const [k, l] = MS_LABEL[m.st]; return k ? status(k, l) : `<span class="pill">${l}</span>`; }],
+          ['Hito', 'text wrap', (m) => adoLink(m.id, m.title)], ['Monto', '', (m) => `${nf0.format(m.amount)} <small class="muted">${esc(m.currency)}</small>`],
+          ['Comprometido', '', (m) => esc(m.committed || '–')], ['Logrado', '', (m) => esc(m.achieved || '–')],
+        ],
+        ms,
+        { empty: 'Este programa no tiene hitos.' }
+      )}</div>
+      ${blocks.html}
+      ${e ? `<p class="muted small" style="margin-top:12px">${adoLink(e.id, 'Abrir el Epic en Azure DevOps')}</p>` : ''}`;
+    blocks.after();
+  });
 }
 
 // ---------- 5. Calidad de la carga ----------

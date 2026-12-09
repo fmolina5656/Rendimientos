@@ -20,6 +20,8 @@ La navegación va de lo general a lo particular:
 - **Capacidad vs. carga**: sprint actual, capacidad cargada en Azure DevOps vs. horas cerradas + trabajo restante → por persona.
 - **Calidad de la carga**: Tasks sin programa, sin cliente, sin horas, sin estimación o fuera de sprint → por equipo → por persona → Tasks a corregir.
 
+**Clientes y programas usan toda su historia.** El detalle de un cliente (`#/rentabilidad/<cliente>`) y de un programa (`#/programa/<id>`) trae bajo demanda todas las Tasks cerradas de ese cliente o Epic, sin ventana de semanas, para no sesgar el trabajo ni el valor hora. Los valores hora salen de los totales del Epic. El selector de período se oculta en esas vistas.
+
 Arriba se elige el período (4, 8, 12 semanas o 6 meses; siempre semanas completas) y si se cuentan todas las horas o solo las facturables. Las variaciones comparan con el período anterior del mismo largo.
 
 ## Cómo se calculan los datos
