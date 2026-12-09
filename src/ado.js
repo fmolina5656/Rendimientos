@@ -1,0 +1,223 @@
+// Cliente de solo lectura para la API REST de Azure DevOps.
+// Solo hace consultas: WIQL (POST de lectura) y lectura de work items.
+
+const API = '7.1';
+
+export function createAdoClient({ org, project, pat }) {
+  if (!org || !project || !pat) {
+    throw new Error('Faltan ADO_ORG, ADO_PROJECT o ADO_PAT');
+  }
+  const base = `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}`;
+  const auth = 'Basic ' + Buffer.from(':' + pat).toString('base64');
+
+  async function call(url, body, attempt = 0) {
+    const res = await fetch(url, {
+      method: body ? 'POST' : 'GET',
+      headers: {
+        Authorization: auth,
+        Accept: 'application/json',
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if ((res.status === 429 || res.status >= 500) && attempt < 4) {
+      const wait = Number(res.headers.get('retry-after')) * 1000 || 1000 * 2 ** attempt;
+      await new Promise((r) => setTimeout(r, wait));
+      return call(url, body, attempt + 1);
+    }
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`Azure DevOps ${res.status}: ${text.slice(0, 300)}`);
+    }
+    return res.json();
+  }
+
+  async function wiql(query) {
+    const d = await call(`${base}/_apis/wit/wiql?$top=19999&api-version=${API}`, { query });
+    return (d.workItems || []).map((w) => w.id);
+  }
+
+  async function getItems(ids, fields, concurrency = 4) {
+    const chunks = [];
+    for (let i = 0; i < ids.length; i += 200) chunks.push(ids.slice(i, i + 200));
+    const out = [];
+    let next = 0;
+    async function worker() {
+      while (next < chunks.length) {
+        const chunk = chunks[next++];
+        const d = await call(`${base}/_apis/wit/workitemsbatch?api-version=${API}`, {
+          ids: chunk,
+          fields,
+          errorPolicy: 'Omit',
+        });
+        for (const w of d.value || []) if (w) out.push(w.fields);
+      }
+    }
+    await Promise.all(Array.from({ length: concurrency }, worker));
+    return out;
+  }
+
+  async function iterations() {
+    return call(`${base}/_apis/wit/classificationnodes/Iterations?$depth=10&api-version=${API}`);
+  }
+
+  async function teams() {
+    const org = base.slice(0, base.lastIndexOf('/'));
+    const d = await call(`${org}/_apis/projects/${encodeURIComponent(project)}/teams?$top=300&api-version=${API}`);
+    return (d.value || []).map((t) => t.name);
+  }
+
+  // Sprint actual de un equipo con su capacidad cargada en Azure DevOps.
+  async function teamCapacity(team) {
+    const t = `${base}/${encodeURIComponent(team)}/_apis/work/teamsettings`;
+    const cur = await call(`${t}/iterations?$timeframe=current&api-version=${API}`);
+    const it = (cur.value || [])[0];
+    if (!it) return null;
+    const [cap, off, settings] = await Promise.all([
+      call(`${t}/iterations/${it.id}/capacities?api-version=${API}`),
+      call(`${t}/iterations/${it.id}/teamdaysoff?api-version=${API}`),
+      call(`${t}?api-version=${API}`),
+    ]);
+    const members = (cap.teamMembers || cap.value || []).map((m) => ({
+      key: String(m.teamMember?.uniqueName || '').toLowerCase(),
+      name: m.teamMember?.displayName || '',
+      perDay: (m.activities || []).reduce((s, a) => s + (a.capacityPerDay || 0), 0),
+      daysOff: (m.daysOff || []).map((d) => ({ start: d.start.slice(0, 10), end: d.end.slice(0, 10) })),
+    }));
+    return {
+      team,
+      iteration: { path: it.path, name: it.name, start: it.attributes?.startDate?.slice(0, 10), finish: it.attributes?.finishDate?.slice(0, 10) },
+      workingDays: settings.workingDays || ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'],
+      teamDaysOff: (off.daysOff || []).map((d) => ({ start: d.start.slice(0, 10), end: d.end.slice(0, 10) })),
+      members,
+    };
+  }
+
+  return { wiql, getItems, iterations, teams, teamCapacity };
+}
+
+const TASK_FIELDS = [
+  'System.Id',
+  'System.WorkItemType',
+  'System.Title',
+  'System.AssignedTo',
+  'System.IterationPath',
+  'System.AreaPath',
+  'Microsoft.VSTS.Common.ClosedDate',
+  'Microsoft.VSTS.Scheduling.CompletedWork',
+  'Microsoft.VSTS.Scheduling.OriginalEstimate',
+  'Custom.Client',
+  'Custom.Tipodehora',
+  'System.Parent',
+];
+
+const OPEN_FIELDS = [...TASK_FIELDS.filter((f) => f !== 'Microsoft.VSTS.Common.ClosedDate'), 'System.State', 'Microsoft.VSTS.Scheduling.RemainingWork'];
+
+const PARENT_FIELDS = ['System.Id', 'System.WorkItemType', 'System.Title', 'System.Parent'];
+
+const EPIC_FIELDS = [
+  'System.Id',
+  'System.Title',
+  'System.State',
+  'System.AreaPath',
+  'Custom.Client',
+  'Custom.Program',
+  'Custom.ProgramType',
+  'Custom.Service_Type',
+  'Custom.ProjectType',
+  'Custom.Revenue',
+  'Custom.EffortTotal',
+  'Custom.EffortRealTotal',
+  'Custom.Hourlyrate',
+  'Custom.Hourlyratereal',
+  'Custom.Completed',
+  'Custom.Remaining',
+  'Custom.PorcentajedeAvance',
+  'Custom.Project_Manager',
+  'Custom.Country',
+];
+
+const MILESTONE_FIELDS = [
+  'System.Id',
+  'System.Title',
+  'System.Parent',
+  'System.State',
+  'Custom.Amount',
+  'Custom.Currency',
+  'Custom.CommittedDate',
+  'Custom.AchievedDate',
+  'Custom.Client',
+];
+
+const isoDate = (d) => d.toISOString().slice(0, 10);
+
+// Trae todo lo necesario para las métricas.
+export async function extract(client, { lookbackDays = 182, log = () => {} } = {}) {
+  const today = new Date();
+  const start = new Date(today.getTime() - lookbackDays * 86400000);
+
+  // Tasks y Bugs cerrados, en ventanas de 30 días (WIQL corta en 20.000 ids).
+  const tasks = [];
+  for (let d = start; d < today; ) {
+    const e = new Date(Math.min(d.getTime() + 30 * 86400000, today.getTime() + 86400000));
+    const ids = await client.wiql(
+      `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project ` +
+        `AND [System.WorkItemType] IN ('Task','Bug') AND [System.State] = 'Done' ` +
+        `AND [Microsoft.VSTS.Common.ClosedDate] >= '${isoDate(d)}' AND [Microsoft.VSTS.Common.ClosedDate] < '${isoDate(e)}'`
+    );
+    tasks.push(...(await client.getItems(ids, TASK_FIELDS)));
+    log(`tasks ${isoDate(d)}: ${ids.length}`);
+    d = e;
+  }
+
+  // Tasks abiertas (para predictibilidad, capacidad y calidad de carga).
+  const openIds = await client.wiql(
+    `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project ` +
+      `AND [System.WorkItemType] = 'Task' AND [System.State] NOT IN ('Done','Removed') ` +
+      `AND [System.ChangedDate] >= @today - ${lookbackDays}`
+  );
+  const open = await client.getItems(openIds, OPEN_FIELDS);
+  log(`tasks abiertas: ${open.length}`);
+
+  // Cadena de padres hasta llegar al Epic.
+  const parents = new Map();
+  let todo = new Set([...tasks, ...open].map((t) => t['System.Parent']).filter(Boolean));
+  while (todo.size) {
+    const got = await client.getItems([...todo], PARENT_FIELDS);
+    for (const g of got) parents.set(g['System.Id'], g);
+    todo = new Set(
+      got
+        .filter((g) => g['System.WorkItemType'] !== 'Epic')
+        .map((g) => g['System.Parent'])
+        .filter((p) => p && !parents.has(p))
+    );
+  }
+
+  const epicIds = [...parents.values()]
+    .filter((p) => p['System.WorkItemType'] === 'Epic')
+    .map((p) => p['System.Id']);
+  const recentEpicIds = await client.wiql(
+    `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project ` +
+      `AND [System.WorkItemType] = 'Epic' AND [System.ChangedDate] >= @today - ${lookbackDays}`
+  );
+  const epics = await client.getItems([...new Set([...epicIds, ...recentEpicIds])], EPIC_FIELDS);
+
+  const milestoneIds = await client.wiql(
+    `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.WorkItemType] = 'Milestone'`
+  );
+  const milestones = await client.getItems(milestoneIds, MILESTONE_FIELDS);
+  const iterations = await client.iterations();
+
+  const capacity = [];
+  for (const team of await client.teams()) {
+    try {
+      const c = await client.teamCapacity(team);
+      if (c) capacity.push(c);
+    } catch (err) {
+      log(`sin capacidad para ${team}: ${err.message.slice(0, 80)}`);
+    }
+  }
+
+  log(`tasks ${tasks.length}, abiertas ${open.length}, epics ${epics.length}, hitos ${milestones.length}, equipos con capacidad ${capacity.length}`);
+  return { tasks, open, parents: [...parents.values()], epics, milestones, iterations, capacity };
+}
