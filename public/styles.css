@@ -198,6 +198,9 @@ tr.link:hover td:first-child { color: var(--accent); }
 .status.crit { color: var(--critical); }
 .kpi .value small { font-size: 13px; font-weight: 400; }
 .controls[hidden] { display: none; }
+.range { display: inline-flex; align-items: center; gap: 6px; }
+.range[hidden] { display: none; }
+.range input { font: inherit; border: 1px solid var(--border); border-radius: 9px; padding: 4px 8px; background: var(--surface-1); color: var(--text-primary); }
 
 /* Exportar */
 .topbar { position: relative; }

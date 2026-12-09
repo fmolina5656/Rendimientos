@@ -1,4 +1,4 @@
-/* global ExcelJS, Chart, charts */
+/* global ExcelJS, Chart, charts, periodLabel */
 'use strict';
 
 // Exportar la vista actual: Excel (KPIs, tablas y datos de los gráficos) o PDF (impresión del navegador).
@@ -57,7 +57,7 @@ async function exportExcel() {
   const subtitle = clean(document.querySelector('#subtitle')?.textContent);
   const controls = document.querySelector('.controls');
   const periodTxt = controls && !controls.hidden
-    ? `${clean(document.querySelector('#period [aria-pressed="true"]')?.textContent)} · ${clean(document.querySelector('#billing')?.selectedOptions[0]?.textContent)}`
+    ? `${periodLabel()} · ${clean(document.querySelector('#billing')?.selectedOptions[0]?.textContent)}`
     : 'Toda la historia';
 
   const sum = wb.addWorksheet(sheetName('Resumen'));
@@ -139,7 +139,7 @@ async function exportExcel() {
 
 function exportPdf() {
   const controls = document.querySelector('.controls');
-  const periodTxt = controls && !controls.hidden ? clean(document.querySelector('#period [aria-pressed="true"]')?.textContent) : 'toda la historia';
+  const periodTxt = controls && !controls.hidden ? periodLabel() : 'toda la historia';
   document.querySelector('#print-meta').textContent = `Rendimientos · ${periodTxt} · generado el ${new Date().toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' })}`;
   // Los gráficos se redibujan al ancho de la hoja antes de imprimir.
   charts.forEach((c) => c.resize());
