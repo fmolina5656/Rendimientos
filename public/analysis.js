@@ -23,7 +23,7 @@ document.addEventListener('click', (e) => {
 
 function barChart(canvas, labels, datasets, { horizontal = false, unit = 'h', onClick, stacked = false, max } = {}) {
   const text = cssVar('--text-secondary');
-  const fmtV = (v) => (unit === '%' ? `${nf0.format(v)}%` : `${nf0.format(v)} ${unit}`);
+  const fmtV = (v) => (unit === '%' ? `${nf1.format(v)}%` : `${nf0.format(v)} ${unit}`);
   const valueAxis = { beginAtZero: true, stacked, max, grid: { color: cssVar('--grid') }, border: { display: false }, ticks: { color: text, callback: fmtV } };
   const catAxis = { stacked, grid: { display: false }, ticks: { color: text, autoSkip: !horizontal, callback(v) { const l = this.getLabelForValue(v); return l.length > 28 ? l.slice(0, 27) + '…' : l; } } };
   charts.push(
@@ -52,7 +52,7 @@ function barChart(canvas, labels, datasets, { horizontal = false, unit = 'h', on
         scales: horizontal ? { x: valueAxis, y: catAxis } : { x: catAxis, y: valueAxis },
         plugins: {
           legend: { display: datasets.length > 1, position: 'bottom', labels: { color: cssVar('--text-primary'), boxWidth: 10, boxHeight: 10, useBorderRadius: true, borderRadius: 3 } },
-          tooltip: { callbacks: { label: (i) => ` ${i.dataset.label}: ${unit === '%' ? nf0.format(i.raw) + '%' : nf1.format(i.raw) + ' ' + unit}` } },
+          tooltip: { callbacks: { label: (i) => ` ${i.dataset.label}: ${unit === '%' ? nf1.format(i.raw) + '%' : nf1.format(i.raw) + ' ' + unit}` } },
         },
       },
     })
