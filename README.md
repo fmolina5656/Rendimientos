@@ -23,6 +23,17 @@ La navegación va de lo general a lo particular:
 - **Precisión de estimación**: horas reales vs. estimadas por persona o por tipo de Task (Activity), con el % de Tasks dentro de ±20%, filtrable por equipo → detalle con sus Tasks más desviadas.
 - **Rapidez**: días que lleva cada Task (mediana, % cerradas en una semana, % de más de 2 semanas) por persona → detalle con distribución, por tipo de Task, programas en los que trabajó y Tasks que más tardaron. Pestaña Programas: inicio, fin objetivo, fin real, días y demora de cada Epic, con quién trabajó. El detalle de cada programa muestra sus plazos.
 
+### Experimental: vistas para dirección (`#/experimental`)
+
+Definiciones en revisión; montos solo en USD.
+
+- **Tablero**: revenue en riesgo (hitos vencidos ÷ lo que vence en 90 días), valor hora real vs. vendido (programas cerrados, ponderado), hitos a tiempo (últimos 3 meses) y utilización facturable (últimas 12 semanas), con semáforo y tendencia de 12 meses completos. Cada indicador lleva a su vista.
+- **Utilización**: horas facturables ÷ horas disponibles (capacidad de Azure DevOps × 5 días, o 40 h/semana) por equipo → por persona.
+- **Concentración**: % del revenue (hitos en USD de los últimos 12 meses) y de las horas en los 3 y 5 clientes principales, y cuántos clientes hacen el 80%.
+- **Erosión de margen**: USD dejados de cobrar = (horas reales − vendidas) × valor hora vendido, por programa.
+- **Cumplimiento**: % de hitos logrados en su fecha comprometida por mes y demora promedio de los tardíos → hitos del mes.
+- **Pronóstico 90 días**: hitos por cobrar con probabilidad según avance del programa vs. tiempo transcurrido (Alta 90%, Media 60%, Baja 30%; vencidos = Baja).
+
 **Exportar.** Los botones Excel y PDF arriba a la derecha exportan la vista actual. El Excel trae una hoja Resumen con los KPIs, una hoja por tabla o grilla de tarjetas (con números reales, no texto) y una hoja con los datos de cada gráfico. El PDF usa la impresión del navegador en A4 apaisado, sin la barra lateral ni los controles.
 
 **Clientes y programas usan toda su historia.** El detalle de un cliente (`#/rentabilidad/<cliente>`) y de un programa (`#/programa/<id>`) trae bajo demanda todas las Tasks cerradas de ese cliente o Epic, sin ventana de semanas, para no sesgar el trabajo ni el valor hora. Los valores hora salen de los totales del Epic. El selector de período se oculta en esas vistas.
