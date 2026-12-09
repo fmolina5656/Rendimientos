@@ -192,10 +192,14 @@ export function buildModel(raw, { now = new Date() } = {}) {
     clients[k] = [...variants.entries()].sort((a, b) => b[1] - a[1])[0][0];
   }
 
+  const clientNames = {};
+  for (const [k, variants] of clientVariants) clientNames[k] = [...variants.keys()];
+
   return {
     generated: now.toISOString(),
     people: Object.fromEntries(people),
     clients,
+    clientNames,
     tasks,
     open,
     sprints,
@@ -233,4 +237,44 @@ function capacityOf(c, now) {
       return { key: m.key, name: m.name, perDay: m.perDay, days, capacity: m.perDay * days, capacityLeft: m.perDay * daysLeft };
     });
   return { team: c.team, iteration: c.iteration, members };
+}
+
+// Historia completa de un cliente o programa: Tasks cerradas de toda la vida, sin ventana de semanas.
+export function historyFacts(raw) {
+  const parents = new Map(raw.parents.map((p) => [p['System.Id'], p]));
+  const epicOf = (id) => {
+    let cur = id;
+    for (let i = 0; cur && i < 8; i++) {
+      const p = parents.get(cur);
+      if (!p) return null;
+      if (p['System.WorkItemType'] === 'Epic') return cur;
+      cur = p['System.Parent'];
+    }
+    return null;
+  };
+  const people = {};
+  const epics = {};
+  for (const p of parents.values()) if (p['System.WorkItemType'] === 'Epic') epics[p['System.Id']] = p['System.Title'];
+  const tasks = raw.tasks.map((t) => {
+    const p = person(t['System.AssignedTo']);
+    if (p?.key) people[p.key] = p.name;
+    const area = String(t['System.AreaPath'] || '').split('\\');
+    const done = num(t['Microsoft.VSTS.Scheduling.CompletedWork']);
+    const est = num(t['Microsoft.VSTS.Scheduling.OriginalEstimate']);
+    const closed = (t['Microsoft.VSTS.Common.ClosedDate'] || '').slice(0, 10);
+    return {
+      id: t['System.Id'],
+      title: t['System.Title'],
+      person: p?.key || '',
+      team: area[area.length - 1] || '',
+      closed,
+      month: closed.slice(0, 7),
+      hours: done || est,
+      estimate: est,
+      billing: t['Custom.Tipodehora'] || '',
+      client: clientKey(t['Custom.Client']),
+      epic: epicOf(t['System.Parent']),
+    };
+  });
+  return { tasks, people, epics };
 }

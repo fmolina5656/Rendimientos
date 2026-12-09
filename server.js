@@ -3,8 +3,8 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { gzipSync } from 'node:zlib';
 import { timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { createAdoClient, extract } from './src/ado.js';
-import { buildModel } from './src/metrics.js';
+import { createAdoClient, extract, history } from './src/ado.js';
+import { buildModel, historyFacts } from './src/metrics.js';
 
 const cfg = {
   org: process.env.ADO_ORG || 'Iniciativas-Proyectos',
@@ -38,6 +38,7 @@ async function refresh() {
       const client = createAdoClient(cfg);
       const raw = await extract(client, { lookbackDays: cfg.lookbackDays, log });
       setModel({ ...buildModel(raw), ado: { org: cfg.org, project: cfg.project } });
+      histCache.clear();
       lastError = null;
       await mkdir(cfg.cacheFile.replace(/[^/]+$/, '') || '.', { recursive: true });
       await writeFile(cfg.cacheFile, JSON.stringify(model));
@@ -89,6 +90,35 @@ app.get('/api/model', (req, res) => {
     res.set('Content-Encoding', 'gzip').send(modelGz);
   } else {
     res.send(JSON.stringify(model));
+  }
+});
+
+// Historia completa de un cliente o de un programa (Epic), bajo demanda y con cache.
+const histCache = new Map();
+async function cachedHistory(key, args) {
+  const hit = histCache.get(key);
+  if (hit && Date.now() - hit.at < cfg.refreshMinutes * 60000) return hit.data;
+  const data = historyFacts(await history(createAdoClient(cfg), args));
+  histCache.set(key, { at: Date.now(), data });
+  if (histCache.size > 200) histCache.delete(histCache.keys().next().value);
+  return data;
+}
+app.get('/api/history/client/:key', async (req, res) => {
+  const names = model?.clientNames?.[req.params.key];
+  if (!names?.length) return res.status(404).json({ error: 'Cliente desconocido' });
+  try {
+    res.json(await cachedHistory(`c:${req.params.key}`, { clientNames: names }));
+  } catch (err) {
+    res.status(502).json({ error: err.message });
+  }
+});
+app.get('/api/history/epic/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Id inválido' });
+  try {
+    res.json(await cachedHistory(`e:${id}`, { epicId: id }));
+  } catch (err) {
+    res.status(502).json({ error: err.message });
   }
 });
 

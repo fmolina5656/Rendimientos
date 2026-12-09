@@ -139,8 +139,9 @@ function barList(entries, { total, href, limit = 8, name = (k) => k } = {}) {
   return `<div class="barlist">${top
     .map(([k, v]) => {
       const label = k === '__otros__' ? `Otros (${rest.length})` : name(k);
-      const tag = href && k !== '__otros__' ? 'a' : 'div';
-      const attr = tag === 'a' ? ` href="${href(k)}"` : '';
+      const link = href && k !== '__otros__' ? href(k) : '';
+      const tag = link ? 'a' : 'div';
+      const attr = link ? ` href="${link}"` : '';
       return `<${tag} class="barrow"${attr}><span class="name" title="${esc(label)}">${esc(label)}</span><span class="val">${nf0.format(v)} h · ${pct(v / tot)}</span><span class="bar"><span style="width:${((v / max) * 100).toFixed(1)}%;${k === '__otros__' ? 'background:var(--other)' : ''}"></span></span></${tag}>`;
     })
     .join('')}</div>`;
@@ -291,8 +292,8 @@ function viewHome() {
         .join('')}
     </section>
     <div class="grid cols-2">
-      <div class="card"><div class="card-head"><h2>Clientes con más horas</h2></div>${barList(sumBy(cur, (t) => t.client), { name: clientName, limit: 10 })}</div>
-      <div class="card"><div class="card-head"><h2>Programas con más horas</h2></div>${barList(sumBy(cur, (t) => t.epic || 0), { name: epicName, limit: 10 })}</div>
+      <div class="card"><div class="card-head"><h2>Clientes con más horas</h2><span class="muted small">en el período</span></div>${barList(sumBy(cur, (t) => t.client), { name: clientName, limit: 10, href: (k) => (k ? `#/rentabilidad/${enc(k)}` : '') })}</div>
+      <div class="card"><div class="card-head"><h2>Programas con más horas</h2><span class="muted small">en el período</span></div>${barList(sumBy(cur, (t) => t.epic || 0), { name: epicName, limit: 10, href: (k) => (k ? `#/programa/${k}` : '') })}</div>
     </div>`;
   weeklyChart($('#c-home'), p.weeks, [{ label: 'Horas', data: p.weeks.map((w) => s.byWeek.get(w) || 0), color: '--series-1' }]);
 }
@@ -365,8 +366,8 @@ function viewTeam(team) {
         .join('') || '<div class="empty">Nadie con horas en este período.</div>'}
     </section>
     <div class="grid cols-2">
-      <div class="card"><div class="card-head"><h2>Dónde va el tiempo: clientes</h2></div>${barList(sumBy(cur, (t) => t.client), { name: clientName })}</div>
-      <div class="card"><div class="card-head"><h2>Dónde va el tiempo: programas</h2></div>${barList(sumBy(cur, (t) => t.epic || 0), { name: epicName })}</div>
+      <div class="card"><div class="card-head"><h2>Dónde va el tiempo: clientes</h2></div>${barList(sumBy(cur, (t) => t.client), { name: clientName, href: (k) => (k ? `#/rentabilidad/${enc(k)}` : '') })}</div>
+      <div class="card"><div class="card-head"><h2>Dónde va el tiempo: programas</h2></div>${barList(sumBy(cur, (t) => t.epic || 0), { name: epicName, href: (k) => (k ? `#/programa/${k}` : '') })}</div>
     </div>`;
   $('#team-sort').value = state.teamSort;
   $('#team-sort').addEventListener('change', (e) => { state.teamSort = e.target.value; route(); });
@@ -416,8 +417,8 @@ function viewPerson(team, key) {
       <div class="chart-wrap"><canvas id="c-person"></canvas></div>
     </div>
     <div class="grid cols-2" style="margin-bottom:16px">
-      <div class="card"><div class="card-head"><h2>Clientes</h2></div>${barList(sumBy(cur, (t) => t.client), { name: clientName })}</div>
-      <div class="card"><div class="card-head"><h2>Programas</h2></div>${barList(sumBy(cur, (t) => t.epic || 0), { name: epicName })}</div>
+      <div class="card"><div class="card-head"><h2>Clientes</h2></div>${barList(sumBy(cur, (t) => t.client), { name: clientName, href: (k) => (k ? `#/rentabilidad/${enc(k)}` : '') })}</div>
+      <div class="card"><div class="card-head"><h2>Programas</h2></div>${barList(sumBy(cur, (t) => t.epic || 0), { name: epicName, href: (k) => (k ? `#/programa/${k}` : '') })}</div>
     </div>
     <div class="card">
       <div class="card-head"><h2>Tasks cerradas</h2><span class="muted small">${recent.length < cur.length ? `Últimas ${recent.length} de ${cur.length}` : `${cur.length} en el período`}</span></div>
@@ -438,7 +439,7 @@ function viewPerson(team, key) {
 
 function viewFinance() {
   const p = period();
-  setHeader('Valor hora por programa', 'Revenue del Epic ÷ horas vendidas (Effort Total) vs. ÷ horas reales (Effort Real Total)');
+  setHeader('Valor hora por programa', 'Totales de cada Epic (toda su historia): Revenue ÷ horas vendidas (Effort Total) vs. ÷ horas reales (Effort Real Total)');
   renderNav('finance');
   const f = state.fin;
   const hoursPeriod = new Map();
@@ -472,7 +473,7 @@ function viewFinance() {
     ['title', 'Programa', 'text'], ['clientName', 'Cliente', 'text'],
     ['revenue', 'Revenue'], ['soldHours', 'Horas vend.'], ['realHours', 'Horas reales'],
     ['rateSold', 'Valor hora vend.'], ['rateReal', 'Valor hora real'], ['rateDeviation', 'Desvío'],
-    ['progress', 'Avance'], ['milestones', 'Hitos'], ['period', `Horas últ. ${p.weeks.length} sem`],
+    ['progress', 'Avance'], ['milestones', 'Hitos'],
   ];
   $('#view').innerHTML = `
     ${kpis([
@@ -494,7 +495,7 @@ function viewFinance() {
         <tbody>${rows
           .map(
             (r) => `<tr>
-              <td class="text wrap">${M.ado ? `<a class="ext" href="https://dev.azure.com/${enc(M.ado.org)}/${enc(M.ado.project)}/_workitems/edit/${r.id}" target="_blank" rel="noopener">${esc(r.title)}</a>` : esc(r.title)}${r.type ? ` <span class="pill">${esc(r.type)}</span>` : ''}</td>
+              <td class="text wrap"><a class="ext" href="#/programa/${r.id}">${esc(r.title)}</a>${r.type ? ` <span class="pill">${esc(r.type)}</span>` : ''}</td>
               <td class="text wrap" style="min-width:120px;max-width:180px">${esc(r.clientName)}</td>
               <td>${nf0.format(r.revenue)} <span class="muted small">${esc(r.currency)}</span></td>
               <td>${nf0.format(r.soldHours)}</td><td>${nf0.format(r.realHours)}</td>
@@ -502,10 +503,9 @@ function viewFinance() {
               <td>${dev(r.rateDeviation)}</td>
               <td>${r.progress ? r.progress + '%' : '–'}</td>
               <td>${r.milestones ? `${r.milestonesAchieved}/${r.milestones}` : '–'}</td>
-              <td>${r.period ? nf0.format(r.period) : '–'}</td>
             </tr>`
           )
-          .join('') || '<tr><td class="text" colspan="11">Sin programas para estos filtros</td></tr>'}</tbody>
+          .join('') || '<tr><td class="text" colspan="10">Sin programas para estos filtros</td></tr>'}</tbody>
       </table></div>
     </div>`;
   $('#fin-client').value = f.client;
@@ -535,6 +535,9 @@ function route() {
   charts.forEach((c) => c.destroy());
   charts = [];
   const parts = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
+  // El período solo aplica a vistas de personas y velocity; clientes y programas usan toda su historia.
+  const timeless = ['valor-hora', 'rentabilidad', 'programa', 'hitos', 'capacidad'].includes(parts[0]);
+  $('.controls').hidden = timeless;
   if (parts[0] === 'equipo' && parts[1] && parts[2] === 'persona' && parts[3]) viewPerson(parts[1], parts[3]);
   else if (parts[0] === 'equipo' && parts[1]) viewTeam(parts[1]);
   else if (parts[0] === 'valor-hora') viewFinance();
@@ -542,6 +545,7 @@ function route() {
   else if (parts[0] === 'capacidad') viewCapacity(parts[1]);
   else if (parts[0] === 'hitos') viewMilestones();
   else if (parts[0] === 'rentabilidad') viewClients(parts[1]);
+  else if (parts[0] === 'programa' && parts[1]) viewProgram(parts[1]);
   else if (parts[0] === 'calidad') viewQuality(parts[1], parts[2]);
   else viewHome();
 }
@@ -549,6 +553,7 @@ let lastHash = location.hash;
 window.addEventListener('hashchange', () => {
   // Al cambiar de equipo se limpia la búsqueda de personas.
   if (location.hash.split('/persona')[0] !== lastHash.split('/persona')[0]) state.teamSearch = '';
+  if (location.hash !== lastHash) state.histMonth = null;
   lastHash = location.hash;
   route();
   window.scrollTo(0, 0);

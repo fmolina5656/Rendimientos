@@ -78,3 +78,14 @@ test('buildModel calcula capacidad del sprint y tasks abiertas', () => {
   assert.equal(m.capacity[0].members.length, 1, 'se ignora el miembro sin capacidad');
   assert.equal(m.capacity[0].members[0].capacity, 24);
 });
+
+import { historyFacts } from '../src/metrics.js';
+
+test('historyFacts arma la historia completa con su Epic', () => {
+  const h = historyFacts({ tasks: raw.tasks, parents: raw.parents });
+  assert.equal(h.tasks.length, 2);
+  assert.equal(h.tasks[0].epic, 30);
+  assert.equal(h.tasks[0].month, '2026-12');
+  assert.equal(h.people['ana@x.com'], 'Ana');
+  assert.equal(h.tasks[1].hours, 4);
+});

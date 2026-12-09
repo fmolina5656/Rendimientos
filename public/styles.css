@@ -197,3 +197,4 @@ tr.link:hover td:first-child { color: var(--accent); }
 .status.warn { color: var(--warning); }
 .status.crit { color: var(--critical); }
 .kpi .value small { font-size: 13px; font-weight: 400; }
+.controls[hidden] { display: none; }
