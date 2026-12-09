@@ -1,0 +1,118 @@
+import express from 'express';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { gzipSync } from 'node:zlib';
+import { timingSafeEqual } from 'node:crypto';
+import { createAdoClient, extract } from './src/ado.js';
+import { buildModel } from './src/metrics.js';
+
+const cfg = {
+  org: process.env.ADO_ORG || 'Iniciativas-Proyectos',
+  project: process.env.ADO_PROJECT || 'Iniciativas',
+  pat: process.env.ADO_PAT,
+  lookbackDays: Number(process.env.LOOKBACK_DAYS) || 182,
+  refreshMinutes: Number(process.env.REFRESH_MINUTES) || 60,
+  port: Number(process.env.PORT) || 3000,
+  user: process.env.APP_USER,
+  password: process.env.APP_PASSWORD,
+  cacheFile: process.env.CACHE_FILE || 'cache/model.json',
+};
+
+const log = (...a) => console.log(new Date().toISOString(), ...a);
+
+let model = null;
+let modelGz = null;
+let refreshing = null;
+let lastError = null;
+
+function setModel(m) {
+  model = m;
+  modelGz = gzipSync(JSON.stringify(m));
+}
+
+async function refresh() {
+  if (refreshing) return refreshing;
+  refreshing = (async () => {
+    const started = Date.now();
+    try {
+      const client = createAdoClient(cfg);
+      const raw = await extract(client, { lookbackDays: cfg.lookbackDays, log });
+      setModel(buildModel(raw));
+      lastError = null;
+      await mkdir(cfg.cacheFile.replace(/[^/]+$/, '') || '.', { recursive: true });
+      await writeFile(cfg.cacheFile, JSON.stringify(model));
+      log(`datos actualizados en ${Math.round((Date.now() - started) / 1000)}s`);
+    } catch (err) {
+      lastError = err.message;
+      log('error al actualizar:', err.message);
+    } finally {
+      refreshing = null;
+    }
+  })();
+  return refreshing;
+}
+
+const app = express();
+
+// Login básico opcional (APP_USER / APP_PASSWORD).
+const same = (a, b) => {
+  const x = Buffer.from(String(a));
+  const y = Buffer.from(String(b));
+  return x.length === y.length && timingSafeEqual(x, y);
+};
+if (cfg.user && cfg.password) {
+  app.use((req, res, next) => {
+    const [type, value] = (req.headers.authorization || '').split(' ');
+    if (type === 'Basic' && value) {
+      const [u, ...p] = Buffer.from(value, 'base64').toString().split(':');
+      if (same(u, cfg.user) && same(p.join(':'), cfg.password)) return next();
+    }
+    res.set('WWW-Authenticate', 'Basic realm="Rendimientos"').status(401).send('Login requerido');
+  });
+}
+
+app.get('/api/status', (req, res) => {
+  res.json({
+    generated: model?.generated || null,
+    refreshing: Boolean(refreshing),
+    error: lastError,
+    lookbackDays: cfg.lookbackDays,
+    org: cfg.org,
+    project: cfg.project,
+  });
+});
+
+app.get('/api/model', (req, res) => {
+  if (!model) return res.status(503).json({ error: lastError || 'Cargando datos desde Azure DevOps, probá en un minuto.' });
+  res.set('Content-Type', 'application/json');
+  if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+    res.set('Content-Encoding', 'gzip').send(modelGz);
+  } else {
+    res.send(JSON.stringify(model));
+  }
+});
+
+app.post('/api/refresh', (req, res) => {
+  refresh();
+  res.status(202).json({ refreshing: true });
+});
+
+app.use('/vendor/chart.umd.js', (req, res) => res.sendFile(new URL('./node_modules/chart.js/dist/chart.umd.js', import.meta.url).pathname));
+app.use(express.static(new URL('./public', import.meta.url).pathname));
+
+async function main() {
+  try {
+    setModel(JSON.parse(await readFile(cfg.cacheFile, 'utf8')));
+    log(`cache cargada (${model.generated})`);
+  } catch {
+    /* sin cache todavía */
+  }
+  if (!cfg.pat) {
+    log('ADO_PAT no está configurado: la app solo muestra la cache, si existe.');
+  } else {
+    refresh();
+    setInterval(refresh, cfg.refreshMinutes * 60000).unref();
+  }
+  app.listen(cfg.port, () => log(`Rendimientos escuchando en http://localhost:${cfg.port}`));
+}
+
+main();
