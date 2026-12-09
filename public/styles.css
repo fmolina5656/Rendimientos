@@ -168,3 +168,13 @@ tfoot th { position: static; color: var(--text-primary); border-top: 2px solid v
   .layout { grid-template-columns: 1fr; }
   .sidebar { position: static; height: auto; }
 }
+
+/* Análisis */
+tr.link { cursor: pointer; }
+tr.link:hover td:first-child { color: var(--accent); }
+.avatar.sm { width: 22px; height: 22px; font-size: 9px; display: inline-grid; vertical-align: middle; margin-right: 6px; }
+.status { font-weight: 600; white-space: nowrap; }
+.status.good { color: var(--good); }
+.status.warn { color: var(--warning); }
+.status.crit { color: var(--critical); }
+.kpi .value small { font-size: 13px; font-weight: 400; }

@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="styles.css" />
   <script src="vendor/chart.umd.js" defer></script>
   <script src="app.js" defer></script>
+  <script src="analysis.js" defer></script>
 </head>
 <body class="viz-root">
   <div class="layout">
@@ -17,7 +18,13 @@
       </a>
       <nav>
         <a href="#/" data-nav="home" class="nav-item">Resumen</a>
+        <div class="nav-section">Análisis</div>
         <a href="#/valor-hora" data-nav="finance" class="nav-item">Valor hora por programa</a>
+        <a href="#/rentabilidad" data-nav="clients" class="nav-item">Rentabilidad por cliente</a>
+        <a href="#/hitos" data-nav="milestones" class="nav-item">Hitos y revenue en riesgo</a>
+        <a href="#/predictibilidad" data-nav="predict" class="nav-item">Predictibilidad del sprint</a>
+        <a href="#/capacidad" data-nav="capacity" class="nav-item">Capacidad vs. carga</a>
+        <a href="#/calidad" data-nav="quality" class="nav-item">Calidad de la carga</a>
         <div class="nav-section">Equipos</div>
         <div id="team-nav"></div>
       </nav>

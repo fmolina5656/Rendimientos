@@ -91,35 +91,62 @@ export function buildModel(raw, { now = new Date() } = {}) {
   });
 
   const people = new Map();
-  const tasks = [];
-  for (const t of raw.tasks) {
+  const sprints = {};
+  const unassigned = {};
+  // Campos comunes a Tasks cerradas y abiertas.
+  const base = (t) => {
     const p = person(t['System.AssignedTo']);
-    if (!p || !p.key) continue;
-    if (!people.has(p.key)) people.set(p.key, p.name);
-    const closed = (t['Microsoft.VSTS.Common.ClosedDate'] || '').slice(0, 10);
-    const it = iters.get(String(t['System.IterationPath'] || '').toLowerCase());
+    if (p?.key && !people.has(p.key)) people.set(p.key, p.name);
+    const iterPath = String(t['System.IterationPath'] || '');
+    const it = iters.get(iterPath.toLowerCase());
     const isSprint = it && (Date.parse(it.finish) - Date.parse(it.start)) / DAY <= 31;
-    const done = num(t['Microsoft.VSTS.Scheduling.CompletedWork']);
-    const est = num(t['Microsoft.VSTS.Scheduling.OriginalEstimate']);
+    if (isSprint && !sprints[iterPath]) {
+      const segs = iterPath.split('\\');
+      sprints[iterPath] = { name: it.name, start: it.start, finish: it.finish, team: segs[segs.length - 2] || '' };
+    }
     const area = String(t['System.AreaPath'] || '').split('\\');
-    tasks.push({
+    return {
       id: t['System.Id'],
       title: t['System.Title'],
-      type: t['System.WorkItemType'],
-      person: p.key,
+      person: p?.key || '',
       team: area[area.length - 1] || '',
       unit: area[1] || '',
+      iter: isSprint ? iterPath : null,
       sprint: isSprint ? it.name : null,
-      week: weekStart(isSprint ? it.start : closed),
-      closed,
-      hours: done || est,
-      hoursSource: done ? 'real' : 'estimada',
-      estimate: est,
+      sprintStart: isSprint ? it.start : null,
+      estimate: num(t['Microsoft.VSTS.Scheduling.OriginalEstimate']),
       billing: t['Custom.Tipodehora'] || '',
       client: seeClient(t['Custom.Client']),
       epic: epicOf(t['System.Parent']),
+    };
+  };
+
+  const tasks = [];
+  for (const t of raw.tasks) {
+    const b = base(t);
+    if (!b.person) {
+      unassigned[b.team] = (unassigned[b.team] || 0) + 1;
+      continue;
+    }
+    const closed = (t['Microsoft.VSTS.Common.ClosedDate'] || '').slice(0, 10);
+    const done = num(t['Microsoft.VSTS.Scheduling.CompletedWork']);
+    const { sprintStart, ...rest } = b;
+    tasks.push({
+      ...rest,
+      type: t['System.WorkItemType'],
+      week: weekStart(sprintStart || closed),
+      closed,
+      hours: done || b.estimate,
+      hoursSource: done ? 'real' : 'estimada',
     });
   }
+
+  const open = (raw.open || []).map((t) => {
+    const { sprintStart, ...rest } = base(t);
+    return { ...rest, state: t['System.State'], remaining: num(t['Microsoft.VSTS.Scheduling.RemainingWork']) };
+  });
+
+  const capacity = (raw.capacity || []).map((c) => capacityOf(c, now));
 
   const hoursByEpic = new Map();
   for (const t of tasks) if (t.epic) hoursByEpic.set(t.epic, (hoursByEpic.get(t.epic) || 0) + t.hours);
@@ -170,7 +197,40 @@ export function buildModel(raw, { now = new Date() } = {}) {
     people: Object.fromEntries(people),
     clients,
     tasks,
+    open,
+    sprints,
+    unassigned,
+    capacity,
     epics,
     milestones,
   };
+}
+
+const DAY_NAMES = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+
+// Días hábiles entre dos fechas (inclusive), descontando días libres.
+export function workingDays(start, finish, { workingDays = DAY_NAMES.slice(1, 6), off = [] } = {}) {
+  if (!start || !finish) return 0;
+  let n = 0;
+  for (let d = new Date(start + 'T00:00:00Z'); d.toISOString().slice(0, 10) <= finish; d.setUTCDate(d.getUTCDate() + 1)) {
+    const iso = d.toISOString().slice(0, 10);
+    if (!workingDays.includes(DAY_NAMES[d.getUTCDay()])) continue;
+    if (off.some((o) => iso >= o.start && iso <= o.end)) continue;
+    n++;
+  }
+  return n;
+}
+
+function capacityOf(c, now) {
+  const today = now.toISOString().slice(0, 10);
+  const { start, finish } = c.iteration;
+  const members = c.members
+    .filter((m) => m.key && m.perDay > 0)
+    .map((m) => {
+      const opts = { workingDays: c.workingDays, off: [...c.teamDaysOff, ...m.daysOff] };
+      const days = workingDays(start, finish, opts);
+      const daysLeft = today > finish ? 0 : workingDays(today > start ? today : start, finish, opts);
+      return { key: m.key, name: m.name, perDay: m.perDay, days, capacity: m.perDay * days, capacityLeft: m.perDay * daysLeft };
+    });
+  return { team: c.team, iteration: c.iteration, members };
 }

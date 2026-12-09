@@ -11,6 +11,15 @@ La navegación va de lo general a lo particular:
 - **Persona**: su velocity contra el promedio por persona de su equipo, clientes, programas y la lista de Tasks cerradas con link a Azure DevOps.
 - **Valor hora por programa**: por Epic, revenue, horas vendidas y reales, valor hora vendido vs. real y desvío, avance, hitos logrados y horas recientes. Con búsqueda y filtros por cliente y tipo.
 
+### Análisis (con drill-down: clic en barras y filas)
+
+- **Valor hora por programa**: tabla por Epic con búsqueda y filtros.
+- **Rentabilidad por cliente**: desvío del valor hora por cliente (programas en USD) → detalle del cliente con programas, hitos pendientes y quién trabaja para él.
+- **Hitos y revenue en riesgo**: monto de hitos por mes (logrado, vencido, pendiente) → tabla filtrable por mes, cliente y estado.
+- **Predictibilidad del sprint**: comprometido vs. completado por equipo → por sprint → Tasks del sprint.
+- **Capacidad vs. carga**: sprint actual, capacidad cargada en Azure DevOps vs. horas cerradas + trabajo restante → por persona.
+- **Calidad de la carga**: Tasks sin programa, sin cliente, sin horas, sin estimación o fuera de sprint → por equipo → por persona → Tasks a corregir.
+
 Arriba se elige el período (4, 8, 12 semanas o 6 meses; siempre semanas completas) y si se cuentan todas las horas o solo las facturables. Las variaciones comparan con el período anterior del mismo largo.
 
 ## Cómo se calculan los datos

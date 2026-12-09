@@ -54,3 +54,27 @@ test('buildModel arma tasks, sprints, epics y valor hora', () => {
   assert.equal(e.milestonesAchieved, 1);
   assert.equal(e.periodHours, 3);
 });
+
+import { workingDays } from '../src/metrics.js';
+
+test('workingDays descuenta fines de semana y días libres', () => {
+  assert.equal(workingDays('2026-12-07', '2026-12-11'), 5);
+  assert.equal(workingDays('2026-12-07', '2026-12-13'), 5);
+  assert.equal(workingDays('2026-12-07', '2026-12-11', { off: [{ start: '2026-12-08', end: '2026-12-09' }] }), 3);
+});
+
+test('buildModel calcula capacidad del sprint y tasks abiertas', () => {
+  const m = buildModel(
+    {
+      ...raw,
+      open: [{ 'System.Id': 5, 'System.State': 'To Do', 'System.AssignedTo': { displayName: 'Ana', uniqueName: 'ana@x.com' }, 'System.IterationPath': 'P\\Team\\S1', 'System.AreaPath': 'P\\Unit\\Team', 'Microsoft.VSTS.Scheduling.OriginalEstimate': 6, 'Microsoft.VSTS.Scheduling.RemainingWork': 4 }],
+      capacity: [{ team: 'Team', iteration: { path: 'P\\Team\\S1', start: '2026-11-30', finish: '2026-12-04' }, workingDays: ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'], teamDaysOff: [], members: [{ key: 'ana@x.com', name: 'Ana', perDay: 6, daysOff: [{ start: '2026-12-01', end: '2026-12-01' }] }, { key: 'x', name: 'Capacity forecast', perDay: 0, daysOff: [] }] }],
+    },
+    { now: new Date('2026-12-09T12:00:00Z') }
+  );
+  assert.equal(m.open[0].remaining, 4);
+  assert.equal(m.open[0].iter, 'P\\Team\\S1');
+  assert.equal(m.sprints['P\\Team\\S1'].team, 'Team');
+  assert.equal(m.capacity[0].members.length, 1, 'se ignora el miembro sin capacidad');
+  assert.equal(m.capacity[0].members[0].capacity, 24);
+});

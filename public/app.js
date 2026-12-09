@@ -423,7 +423,8 @@ function viewFinance() {
       if (typeof va === 'string') return f.dir * va.localeCompare(vb, 'es');
       return f.dir * ((va ?? Infinity) - (vb ?? Infinity));
     });
-  const tot = rows.reduce((a, r) => ({ rev: a.rev + r.revenue, sold: a.sold + r.soldHours, real: a.real + r.realHours }), { rev: 0, sold: 0, real: 0 });
+  // Los totales solo suman programas en USD para no mezclar monedas.
+  const tot = rows.filter((r) => r.currency === 'USD').reduce((a, r) => ({ rev: a.rev + r.revenue, sold: a.sold + r.soldHours, real: a.real + r.realHours }), { rev: 0, sold: 0, real: 0 });
   const rs = tot.sold ? tot.rev / tot.sold : null;
   const rr = tot.real ? tot.rev / tot.real : null;
   const under = rows.filter((r) => r.rateDeviation != null && r.rateDeviation <= -0.1).length;
@@ -442,7 +443,7 @@ function viewFinance() {
   $('#view').innerHTML = `
     ${kpis([
       ['Programas', nf0.format(rows.length), `${under} rinden 10% o más por debajo de lo vendido`],
-      ['Revenue', nf0.format(tot.rev), 'suma de los programas listados'],
+      ['Revenue', `${nf0.format(tot.rev)} <small class="muted">USD</small>`, 'programas en USD (otras monedas no se suman)'],
       ['Valor hora vendido', rs ? nf2.format(rs) : '–', 'ponderado por horas'],
       ['Valor hora real', rr ? nf2.format(rr) : '–', 'ponderado por horas'],
       ['Desvío', rs && rr ? dev(rr / rs - 1) : '–', 'real vs. vendido'],
@@ -503,6 +504,11 @@ function route() {
   if (parts[0] === 'equipo' && parts[1] && parts[2] === 'persona' && parts[3]) viewPerson(parts[1], parts[3]);
   else if (parts[0] === 'equipo' && parts[1]) viewTeam(parts[1]);
   else if (parts[0] === 'valor-hora') viewFinance();
+  else if (parts[0] === 'predictibilidad') viewPredict(parts[1], parts[2]);
+  else if (parts[0] === 'capacidad') viewCapacity(parts[1]);
+  else if (parts[0] === 'hitos') viewMilestones();
+  else if (parts[0] === 'rentabilidad') viewClients(parts[1]);
+  else if (parts[0] === 'calidad') viewQuality(parts[1], parts[2]);
   else viewHome();
 }
 let lastHash = location.hash;
