@@ -36,7 +36,7 @@ async function refresh() {
     try {
       const client = createAdoClient(cfg);
       const raw = await extract(client, { lookbackDays: cfg.lookbackDays, log });
-      setModel(buildModel(raw));
+      setModel({ ...buildModel(raw), ado: { org: cfg.org, project: cfg.project } });
       lastError = null;
       await mkdir(cfg.cacheFile.replace(/[^/]+$/, '') || '.', { recursive: true });
       await writeFile(cfg.cacheFile, JSON.stringify(model));

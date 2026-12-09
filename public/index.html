@@ -9,57 +9,47 @@
   <script src="app.js" defer></script>
 </head>
 <body class="viz-root">
-  <header class="top">
-    <div>
-      <h1>Rendimientos</h1>
-      <p class="muted" id="status">Cargando datos…</p>
-    </div>
-    <button id="refresh" type="button">Actualizar desde Azure DevOps</button>
-  </header>
+  <div class="layout">
+    <aside class="sidebar">
+      <a class="brand" href="#/">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span>Rendimientos</span>
+      </a>
+      <nav>
+        <a href="#/" data-nav="home" class="nav-item">Resumen</a>
+        <a href="#/valor-hora" data-nav="finance" class="nav-item">Valor hora por programa</a>
+        <div class="nav-section">Equipos</div>
+        <div id="team-nav"></div>
+      </nav>
+      <div class="sidebar-foot">
+        <p class="muted small" id="status">Cargando datos…</p>
+        <button id="refresh" type="button" class="ghost small">Actualizar datos</button>
+      </div>
+    </aside>
 
-  <section class="filters" aria-label="Filtros">
-    <label>Desde <select id="f-from"></select></label>
-    <label>Hasta <select id="f-to"></select></label>
-    <label>Unidad <select id="f-unit"><option value="">Todas</option></select></label>
-    <label>Equipo <select id="f-team"><option value="">Todos</option></select></label>
-    <label>Cliente <select id="f-client"><option value="">Todos</option></select></label>
-    <label>Programa <select id="f-epic"><option value="">Todos</option></select></label>
-    <label>Persona <select id="f-person"><option value="">Todas</option></select></label>
-    <label>Tipo de hora <select id="f-billing"><option value="">Todas</option></select></label>
-    <button id="clear" type="button" class="link">Limpiar filtros</button>
-  </section>
-
-  <section class="kpis" id="kpis"></section>
-
-  <nav class="tabs" role="tablist">
-    <button role="tab" data-group="person" aria-selected="true">Personas</button>
-    <button role="tab" data-group="client">Clientes</button>
-    <button role="tab" data-group="epic">Programas</button>
-    <button role="tab" data-group="team">Equipos</button>
-    <button role="tab" data-group="finance">Valor hora por programa</button>
-  </nav>
-
-  <section id="velocity-view">
-    <div class="card">
-      <h2 id="chart-title">Horas cerradas por semana</h2>
-      <div class="chart-wrap"><canvas id="chart" aria-label="Horas cerradas por semana" role="img"></canvas></div>
-    </div>
-    <div class="card">
-      <h2 id="table-title">Velocity</h2>
-      <p class="muted small">Velocity = horas de Tasks cerradas por semana con actividad. Se usan las horas completadas y, si faltan, la estimación original. Hacé clic en una fila para filtrar.</p>
-      <div class="table-wrap"><table id="table"></table></div>
-    </div>
-  </section>
-
-  <section id="finance-view" hidden>
-    <div class="card">
-      <h2>Valor hora vendido vs. real por programa</h2>
-      <p class="muted small">Datos del Epic: Revenue, horas vendidas (Effort Total) y reales (Effort Real Total). Valor hora vendido = Revenue ÷ horas vendidas; real = Revenue ÷ horas reales. El desvío negativo indica que el programa rindió menos por hora de lo vendido. Se respetan los filtros de cliente, unidad y programa.</p>
-      <label class="small"><input type="checkbox" id="only-revenue" checked /> Solo programas con revenue y horas cargadas</label>
-      <div class="table-wrap"><table id="finance"></table></div>
-    </div>
-  </section>
-
-  <div id="tooltip" role="tooltip" hidden></div>
+    <main>
+      <header class="topbar">
+        <div>
+          <nav class="crumbs" id="crumbs" aria-label="Ubicación"></nav>
+          <h1 id="title">Resumen</h1>
+          <p class="muted" id="subtitle"></p>
+        </div>
+        <div class="controls">
+          <div class="seg" role="group" aria-label="Período" id="period">
+            <button data-weeks="4">4 sem</button>
+            <button data-weeks="8">8 sem</button>
+            <button data-weeks="12">12 sem</button>
+            <button data-weeks="26">6 meses</button>
+          </div>
+          <select id="billing" aria-label="Tipo de hora">
+            <option value="">Todas las horas</option>
+            <option value="bill">Solo facturables</option>
+            <option value="nobill">Solo no facturables</option>
+          </select>
+        </div>
+      </header>
+      <div id="view"><div class="empty">Cargando datos desde Azure DevOps…</div></div>
+    </main>
+  </div>
 </body>
 </html>

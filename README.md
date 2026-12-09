@@ -4,9 +4,14 @@ Plataforma web para ver y medir la velocity de cada persona del team, agrupada p
 
 ## Qué muestra
 
-- **Personas, Clientes, Programas, Equipos**: horas de Tasks cerradas, velocity (horas por semana con actividad), semanas activas, cantidad de Tasks, real vs. estimado, % de horas facturables y tendencia semanal. Clic en una fila para filtrar.
-- **Valor hora por programa**: por cada Epic, revenue, horas vendidas y reales, valor hora vendido vs. real, desvío, avance, hitos logrados y horas cargadas en el período.
-- Filtros por rango de semanas, unidad, equipo, cliente, programa, persona y tipo de hora.
+La navegación va de lo general a lo particular:
+
+- **Resumen**: KPIs de todo el proyecto, horas por semana y una tarjeta por equipo con su velocity por persona, variación contra el período anterior y tendencia.
+- **Equipo**: KPIs del equipo, horas por semana, una tarjeta por persona (h/semana, variación, semanas con carga, real vs. estimado) y en qué clientes y programas se va el tiempo.
+- **Persona**: su velocity contra el promedio por persona de su equipo, clientes, programas y la lista de Tasks cerradas con link a Azure DevOps.
+- **Valor hora por programa**: por Epic, revenue, horas vendidas y reales, valor hora vendido vs. real y desvío, avance, hitos logrados y horas recientes. Con búsqueda y filtros por cliente y tipo.
+
+Arriba se elige el período (4, 8, 12 semanas o 6 meses; siempre semanas completas) y si se cuentan todas las horas o solo las facturables. Las variaciones comparan con el período anterior del mismo largo.
 
 ## Cómo se calculan los datos
 

@@ -1,431 +1,540 @@
 /* global Chart */
-const $ = (s) => document.querySelector(s);
-const fmt = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 });
-const fmt0 = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 });
-const fmt2 = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const pct = (v) => (v == null || !Number.isFinite(v) ? '–' : `${fmt0.format(v * 100)}%`);
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const css = (v) => getComputedStyle(document.body).getPropertyValue(v).trim();
+'use strict';
 
-const FILTERS = ['from', 'to', 'unit', 'team', 'client', 'epic', 'person', 'billing'];
-const state = { group: 'person', sort: { key: 'hours', dir: -1 }, finSort: { key: 'rateDeviation', dir: 1 } };
+// ---------- utilidades ----------
+const $ = (s, el = document) => el.querySelector(s);
+const nf0 = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 });
+const nf1 = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 });
+const nf2 = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const pct = (v) => (v == null || !Number.isFinite(v) ? '–' : `${nf0.format(v * 100)}%`);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const cssVar = (v) => getComputedStyle(document.body).getPropertyValue(v).trim();
+const enc = encodeURIComponent;
+const DAY = 86400000;
+
+const state = { weeks: 8, billing: '', teamSort: 'hours', teamSearch: '', fin: { sort: 'rateDeviation', dir: 1, q: '', client: '', type: '', complete: true } };
 let M = null;
 let epicById = new Map();
-let chart = null;
-const colorMaps = {}; // color sigue a la entidad, no al ranking
+let charts = [];
 
+// ---------- carga ----------
 async function load() {
   const res = await fetch('api/model');
   if (res.status === 503) {
     const d = await res.json();
     $('#status').textContent = d.error || 'Cargando datos desde Azure DevOps…';
-    setTimeout(load, 10000);
+    setTimeout(load, 8000);
     return;
   }
   M = await res.json();
   epicById = new Map(M.epics.map((e) => [e.id, e]));
-  setupFilters();
-  render();
-}
-
-function epicLabel(id) {
-  const e = epicById.get(id);
-  return e ? e.title : `Epic ${id}`;
-}
-
-const groupers = {
-  person: { title: 'Personas', key: (t) => t.person, label: (k) => M.people[k] || k },
-  client: { title: 'Clientes', key: (t) => t.client || '', label: (k) => (k ? M.clients[k] || k : '(sin cliente)') },
-  epic: { title: 'Programas', key: (t) => t.epic || 0, label: (k) => (Number(k) ? epicLabel(Number(k)) : '(sin programa)') },
-  team: { title: 'Equipos', key: (t) => t.team || '', label: (k) => k || '(sin equipo)' },
-};
-
-function options(sel, entries, keep) {
-  const el = $(sel);
-  const first = el.options[0]?.value === '' ? el.options[0].outerHTML : '';
-  el.innerHTML = first + entries.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('');
-  if (keep != null) el.value = keep;
-}
-
-function setupFilters() {
-  const today = new Date().toISOString().slice(0, 10);
-  const weeks = [...new Set(M.tasks.map((t) => t.week).filter((w) => w && w <= today))].sort();
-  options('#f-from', weeks.map((w) => [w, `Semana del ${w}`]));
-  options('#f-to', weeks.map((w) => [w, `Semana del ${w}`]));
-  $('#f-from').value = weeks[Math.max(0, weeks.length - 12)];
-  $('#f-to').value = weeks[weeks.length - 1];
-
-  const uniq = (arr) => [...new Set(arr.filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b), 'es'));
-  options('#f-unit', uniq(M.tasks.map((t) => t.unit)).map((u) => [u, u]));
-  options('#f-team', uniq(M.tasks.map((t) => t.team)).map((u) => [u, u]));
-  options('#f-billing', uniq(M.tasks.map((t) => t.billing)).map((u) => [u, u]));
-  const usedClients = uniq([...M.tasks.map((t) => t.client), ...M.epics.map((e) => e.client)]);
-  options('#f-client', usedClients.map((k) => [k, M.clients[k] || k]).sort((a, b) => a[1].localeCompare(b[1], 'es')));
-  options('#f-person', Object.entries(M.people).sort((a, b) => a[1].localeCompare(b[1], 'es')));
-  const epicsUsed = new Set(M.tasks.map((t) => t.epic).filter(Boolean));
-  options(
-    '#f-epic',
-    M.epics.filter((e) => epicsUsed.has(e.id) || e.revenue).map((e) => [e.id, e.title]).sort((a, b) => a[1].localeCompare(b[1], 'es'))
-  );
-
   const gen = new Date(M.generated);
-  $('#status').textContent = `Datos de Azure DevOps actualizados el ${gen.toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' })} · ${fmt0.format(M.tasks.length)} tasks cerradas`;
+  $('#status').textContent = `Actualizado ${gen.toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' })}`;
+  route();
 }
 
-function filters() {
-  return Object.fromEntries(FILTERS.map((f) => [f, $(`#f-${f}`).value]));
+// ---------- período ----------
+function mondayOf(d) {
+  const x = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  x.setUTCDate(x.getUTCDate() - ((x.getUTCDay() + 6) % 7));
+  return x;
 }
-
-function filteredTasks(f) {
-  return M.tasks.filter(
-    (t) =>
-      t.week >= f.from &&
-      t.week <= f.to &&
-      (!f.unit || t.unit === f.unit) &&
-      (!f.team || t.team === f.team) &&
-      (!f.client || t.client === f.client) &&
-      (!f.epic || String(t.epic) === f.epic) &&
-      (!f.person || t.person === f.person) &&
-      (!f.billing || t.billing === f.billing)
-  );
-}
-
-function weeksInRange(f) {
+function weekList(endMonday, n) {
   const out = [];
-  for (let d = new Date(f.from + 'T00:00:00Z'); d.toISOString().slice(0, 10) <= f.to; d.setUTCDate(d.getUTCDate() + 7)) {
-    out.push(d.toISOString().slice(0, 10));
-  }
+  for (let i = n - 1; i >= 0; i--) out.push(new Date(endMonday.getTime() - i * 7 * DAY).toISOString().slice(0, 10));
   return out;
 }
+function period() {
+  // Semanas completas: termina en la semana pasada.
+  const last = new Date(mondayOf(new Date()).getTime() - 7 * DAY);
+  const weeks = weekList(last, state.weeks);
+  const prev = weekList(new Date(last.getTime() - state.weeks * 7 * DAY), state.weeks);
+  return { weeks, prev, set: new Set(weeks), prevSet: new Set(prev) };
+}
+const billingOk = (t) => {
+  if (!state.billing) return true;
+  const bill = /^bil/i.test(t.billing || '');
+  return state.billing === 'bill' ? bill : !bill;
+};
 
-const isBillable = (b) => /^bil/i.test(b || '');
-
-function aggregate(tasks, keyFn) {
-  const groups = new Map();
+// ---------- métricas ----------
+function summarize(tasks, nWeeks) {
+  const people = new Set();
+  const byWeek = new Map();
+  let hours = 0, billable = 0, est = 0, estReal = 0;
+  for (const t of tasks) {
+    hours += t.hours;
+    people.add(t.person);
+    byWeek.set(t.week, (byWeek.get(t.week) || 0) + t.hours);
+    if (/^bil/i.test(t.billing || '')) billable += t.hours;
+    if (t.hoursSource === 'real' && t.estimate) { est += t.estimate; estReal += t.hours; }
+  }
+  return {
+    hours,
+    tasks: tasks.length,
+    people,
+    byWeek,
+    weeksActive: byWeek.size,
+    perWeek: hours / (nWeeks || 1),
+    perPersonWeek: hours / (people.size || 1) / (nWeeks || 1),
+    billablePct: hours ? billable / hours : null,
+    accuracy: est ? estReal / est : null,
+  };
+}
+function sumBy(tasks, keyFn) {
+  const m = new Map();
   for (const t of tasks) {
     const k = keyFn(t);
-    let g = groups.get(k);
-    if (!g) {
-      g = { key: k, hours: 0, tasks: 0, weeks: new Set(), people: new Set(), est: 0, estReal: 0, billable: 0, byWeek: new Map() };
-      groups.set(k, g);
-    }
-    g.hours += t.hours;
-    g.tasks += 1;
-    g.weeks.add(t.week);
-    g.people.add(t.person);
-    if (t.hoursSource === 'real' && t.estimate) {
-      g.est += t.estimate;
-      g.estReal += t.hours;
-    }
-    if (isBillable(t.billing)) g.billable += t.hours;
-    g.byWeek.set(t.week, (g.byWeek.get(t.week) || 0) + t.hours);
+    m.set(k, (m.get(k) || 0) + t.hours);
   }
-  for (const g of groups.values()) {
-    g.velocity = g.hours / (g.weeks.size || 1);
-    g.weeksActive = g.weeks.size;
-    g.peopleCount = g.people.size;
-    g.accuracy = g.est ? g.estReal / g.est : null;
-    g.billablePct = g.hours ? g.billable / g.hours : null;
-  }
-  return [...groups.values()];
+  return [...m.entries()].sort((a, b) => b[1] - a[1]);
+}
+function delta(cur, prev) {
+  if (!prev || !cur) return '';
+  const d = cur / prev - 1;
+  if (Math.abs(d) < 0.05) return `<span class="delta flat" title="vs. período anterior">● ${d > 0 ? '+' : ''}${nf0.format(d * 100)}%</span>`;
+  return d > 0
+    ? `<span class="delta up" title="vs. período anterior">▲ +${nf0.format(d * 100)}%</span>`
+    : `<span class="delta down" title="vs. período anterior">▼ ${nf0.format(d * 100)}%</span>`;
 }
 
-function colorFor(group, key) {
-  const map = (colorMaps[group] ||= new Map());
-  if (!map.has(key)) map.set(key, map.size < 8 ? `--series-${map.size + 1}` : null);
-  return map.get(key);
+// ---------- piezas de UI ----------
+const personName = (k) => M.people[k] || k;
+const clientName = (k) => (k ? M.clients[k] || k : 'Sin cliente');
+const epicName = (id) => (id ? epicById.get(id)?.title || `Epic ${id}` : 'Sin programa');
+const initials = (name) => String(name).split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+function hueVar(key) {
+  let h = 0;
+  for (const c of String(key)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return `var(--series-${(h % 8) + 1})`;
 }
+const avatar = (key, cls = '') => `<span class="avatar ${cls}" style="background:${hueVar(key)}" aria-hidden="true">${esc(initials(personName(key)))}</span>`;
 
-function kpis(tasks, f) {
-  const weeks = weeksInRange(f).length || 1;
-  const people = new Set(tasks.map((t) => t.person));
-  const hours = tasks.reduce((s, t) => s + t.hours, 0);
-  const billable = tasks.filter((t) => isBillable(t.billing)).reduce((s, t) => s + t.hours, 0);
-  const withEst = tasks.filter((t) => t.hoursSource === 'real' && t.estimate);
-  const acc = withEst.reduce((s, t) => s + t.hours, 0) / (withEst.reduce((s, t) => s + t.estimate, 0) || 1);
-  const items = [
-    ['Horas cerradas', fmt0.format(hours), `${weeks} semanas`],
-    ['Personas con horas', fmt0.format(people.size), ''],
-    ['Velocity promedio', `${fmt.format(hours / (people.size || 1) / weeks)} h`, 'por persona y semana'],
-    ['Horas facturables', pct(hours ? billable / hours : null), 'del total cerrado'],
-    ['Real vs. estimado', pct(acc), '100% = se cumplió la estimación'],
-  ];
-  $('#kpis').innerHTML = items
-    .map(([l, v, h]) => `<div class="kpi"><div class="label">${l}</div><div class="value">${v}</div><div class="hint">${h}</div></div>`)
-    .join('');
-}
-
-function sparkline(byWeek, weeks) {
-  const vals = weeks.map((w) => byWeek.get(w) || 0);
+function sparkline(byWeek, weeks, w = 120, h = 30) {
+  const vals = weeks.map((x) => byWeek.get(x) || 0);
   const max = Math.max(...vals, 1);
-  const W = 110;
-  const H = 24;
-  const bw = W / vals.length;
+  const bw = w / vals.length;
   const bars = vals
     .map((v, i) => {
-      const h = Math.max(v ? 2 : 0, (v / max) * (H - 2));
-      return `<rect x="${(i * bw + 0.5).toFixed(1)}" y="${(H - h).toFixed(1)}" width="${Math.max(1, bw - 1.5).toFixed(1)}" height="${h.toFixed(1)}" rx="1"><title>${weeks[i]}: ${fmt.format(v)} h</title></rect>`;
+      const bh = v ? Math.max(2, (v / max) * (h - 2)) : 0;
+      return `<rect x="${(i * bw + 0.5).toFixed(1)}" y="${(h - bh).toFixed(1)}" width="${Math.max(1, bw - 2).toFixed(1)}" height="${bh.toFixed(1)}" rx="1.5"><title>Semana del ${weeks[i]}: ${nf1.format(v)} h</title></rect>`;
     })
     .join('');
-  return `<svg class="spark" width="${W}" height="${H}" fill="${css('--accent')}" aria-hidden="true">${bars}</svg>`;
+  return `<svg width="${w}" height="${h}" fill="var(--accent)" role="img" aria-label="Horas por semana">${`<line x1="0" x2="${w}" y1="${h - 0.5}" y2="${h - 0.5}" stroke="var(--grid)"/>`}${bars}</svg>`;
 }
 
-function sortRows(rows, sort, labelFn) {
-  const { key, dir } = sort;
-  return rows.sort((a, b) => {
-    const va = key === 'name' ? labelFn(a) : a[key];
-    const vb = key === 'name' ? labelFn(b) : b[key];
-    if (typeof va === 'string') return dir * va.localeCompare(vb, 'es');
-    return dir * ((va ?? -Infinity) - (vb ?? -Infinity));
-  });
+function kpis(items) {
+  return `<section class="kpis">${items
+    .map(([label, value, hint = '']) => `<div class="kpi"><div class="label">${label}</div><div class="value">${value}</div><div class="hint">${hint}</div></div>`)
+    .join('')}</section>`;
 }
 
-function renderTable(rows, f) {
-  const g = groupers[state.group];
-  const weeks = weeksInRange(f);
-  const label = (r) => g.label(r.key);
-  const cols = [
-    ['name', g.title.replace(/s$/, ''), 'text'],
-    ['hours', 'Horas'],
-    ['velocity', 'Velocity (h/sem)'],
-    ['weeksActive', 'Semanas activas'],
-    ['tasks', 'Tasks'],
-    ...(state.group !== 'person' ? [['peopleCount', 'Personas']] : []),
-    ['accuracy', 'Real vs. estimado'],
-    ['billablePct', '% facturable'],
-    ['trend', 'Tendencia'],
-  ];
-  sortRows(rows, state.sort, label);
-  const head = cols
-    .map(([k, l, cls]) => `<th data-key="${k}" class="${cls || ''}" ${state.sort.key === k ? `aria-sort="${state.sort.dir > 0 ? 'ascending' : 'descending'}"` : ''}>${l}</th>`)
-    .join('');
-  const body = rows
-    .map((r) => {
-      const c = colorFor(state.group, r.key);
-      const sw = `<span class="swatch" style="background:${c ? `var(${c})` : 'var(--other)'}"></span>`;
-      return `<tr data-key="${esc(r.key)}">
-        <td class="text">${sw}${esc(label(r))}</td>
-        <td>${fmt0.format(r.hours)}</td>
-        <td><strong>${fmt.format(r.velocity)}</strong></td>
-        <td>${r.weeksActive}</td>
-        <td>${fmt0.format(r.tasks)}</td>
-        ${state.group !== 'person' ? `<td>${r.peopleCount}</td>` : ''}
-        <td>${pct(r.accuracy)}</td>
-        <td>${pct(r.billablePct)}</td>
-        <td>${sparkline(r.byWeek, weeks)}</td>
-      </tr>`;
+function barList(entries, { total, href, limit = 8, name = (k) => k } = {}) {
+  if (!entries.length) return '<p class="muted">Sin horas en el período.</p>';
+  const top = entries.slice(0, limit);
+  const rest = entries.slice(limit);
+  if (rest.length) top.push(['__otros__', rest.reduce((s, e) => s + e[1], 0)]);
+  const max = Math.max(...top.map((e) => e[1]), 1);
+  const tot = total || entries.reduce((s, e) => s + e[1], 0);
+  return `<div class="barlist">${top
+    .map(([k, v]) => {
+      const label = k === '__otros__' ? `Otros (${rest.length})` : name(k);
+      const tag = href && k !== '__otros__' ? 'a' : 'div';
+      const attr = tag === 'a' ? ` href="${href(k)}"` : '';
+      return `<${tag} class="barrow"${attr}><span class="name" title="${esc(label)}">${esc(label)}</span><span class="val">${nf0.format(v)} h · ${pct(v / tot)}</span><span class="bar"><span style="width:${((v / max) * 100).toFixed(1)}%;${k === '__otros__' ? 'background:var(--other)' : ''}"></span></span></${tag}>`;
     })
-    .join('');
-  $('#table').innerHTML = `<thead><tr>${head}</tr></thead><tbody>${body || '<tr><td class="text">Sin datos para estos filtros</td></tr>'}</tbody>`;
-  $('#table-title').textContent = `Velocity por ${g.title.toLowerCase().replace(/s$/, '')} (${rows.length})`;
+    .join('')}</div>`;
 }
 
-function renderChart(rows, f) {
-  const weeks = weeksInRange(f);
-  const top = [...rows].sort((a, b) => b.hours - a.hours);
-  // Con muchas entidades el apilado no se lee: se muestra el total y el detalle queda en la tabla.
-  const stacked = top.length <= 8;
-  const shown = stacked ? top.filter((r) => colorFor(state.group, r.key)) : [];
-  const shownKeys = new Set(shown.map((r) => r.key));
-  const rest = top.filter((r) => !shownKeys.has(r.key));
-  const surface = css('--surface-1');
-  const datasets = shown.map((r) => ({
-    label: groupers[state.group].label(r.key),
-    data: weeks.map((w) => r.byWeek.get(w) || 0),
-    backgroundColor: css(colorFor(state.group, r.key)),
-    borderColor: surface,
-    borderWidth: { top: 2 },
-    borderRadius: 4,
-    borderSkipped: 'bottom',
-  }));
-  if (rest.length) {
-    datasets.push({
-      label: stacked ? `Otros (${rest.length})` : 'Total',
-      data: weeks.map((w) => rest.reduce((s, r) => s + (r.byWeek.get(w) || 0), 0)),
-      backgroundColor: stacked ? css('--other') : css('--accent'),
-      borderColor: surface,
-      borderWidth: { top: 2 },
-      borderRadius: 4,
-      borderSkipped: 'bottom',
-    });
-  }
-  const text = css('--text-secondary');
-  const grid = css('--grid');
-  const cfg = {
-    type: 'bar',
-    data: { labels: weeks.map((w) => w.slice(5)), datasets },
-    options: {
-      maintainAspectRatio: false,
-      animation: false,
-      interaction: { mode: 'index', intersect: false },
-      scales: {
-        x: { stacked: true, grid: { display: false }, ticks: { color: text } },
-        y: { stacked: true, grid: { color: grid }, border: { display: false }, ticks: { color: text }, title: { display: true, text: 'Horas', color: text } },
-      },
-      plugins: {
-        legend: { display: datasets.length > 1, position: 'bottom', labels: { color: css('--text-primary'), boxWidth: 10, boxHeight: 10, useBorderRadius: true, borderRadius: 3 } },
-        tooltip: {
-          filter: (i) => i.raw > 0,
-          itemSort: (a, b) => b.raw - a.raw,
-          callbacks: {
-            title: (i) => `Semana del ${weeks[i[0].dataIndex]}`,
-            label: (i) => ` ${i.dataset.label}: ${fmt.format(i.raw)} h`,
-            footer: (items) => `Total: ${fmt.format(items.reduce((s, i) => s + i.raw, 0))} h`,
-          },
+function weeklyChart(canvas, weeks, series) {
+  const text = cssVar('--text-secondary');
+  const datasets = series.map((s) =>
+    s.type === 'line'
+      ? { type: 'line', label: s.label, data: s.data, borderColor: cssVar(s.color), backgroundColor: cssVar(s.color), borderWidth: 2, borderDash: [5, 4], pointRadius: 0, pointHoverRadius: 4, tension: 0.25, order: 0 }
+      : { type: 'bar', label: s.label, data: s.data, backgroundColor: cssVar(s.color), borderRadius: 4, borderSkipped: 'bottom', maxBarThickness: 42, order: 1 }
+  );
+  charts.push(
+    new Chart(canvas, {
+      data: { labels: weeks.map((w) => w.slice(8, 10) + '/' + w.slice(5, 7)), datasets },
+      options: {
+        maintainAspectRatio: false,
+        animation: false,
+        locale: 'es-AR',
+        interaction: { mode: 'index', intersect: false },
+        scales: {
+          x: { grid: { display: false }, ticks: { color: text } },
+          y: { beginAtZero: true, grid: { color: cssVar('--grid') }, border: { display: false }, ticks: { color: text, callback: (v) => `${nf0.format(v)} h` } },
+        },
+        plugins: {
+          legend: { display: series.length > 1, position: 'bottom', labels: { color: cssVar('--text-primary'), boxWidth: 10, boxHeight: 10, useBorderRadius: true, borderRadius: 3 } },
+          tooltip: { callbacks: { title: (i) => `Semana del ${weeks[i[0].dataIndex]}`, label: (i) => ` ${i.dataset.label}: ${nf1.format(i.raw)} h` } },
         },
       },
-    },
-  };
-  if (chart) chart.destroy();
-  chart = new Chart($('#chart'), cfg);
-  $('#chart-title').textContent = stacked
-    ? `Horas cerradas por semana, por ${groupers[state.group].title.toLowerCase().replace(/s$/, '')}`
-    : `Horas cerradas por semana (total de ${top.length} ${groupers[state.group].title.toLowerCase()}; filtrá para ver el detalle)`;
+    })
+  );
 }
 
-function renderFinance(f, tasks) {
-  const hoursInPeriod = new Map();
-  for (const t of tasks) if (t.epic) hoursInPeriod.set(t.epic, (hoursInPeriod.get(t.epic) || 0) + t.hours);
-  const onlyRev = $('#only-revenue').checked;
-  let rows = M.epics.filter(
-    (e) =>
-      (!f.client || e.client === f.client) &&
-      (!f.unit || e.unit === f.unit) &&
-      (!f.epic || String(e.id) === f.epic) &&
-      (!onlyRev || (e.revenue > 0 && e.soldHours > 0 && e.realHours > 0))
-  );
-  rows = rows.map((e) => ({ ...e, period: hoursInPeriod.get(e.id) || 0, clientName: M.clients[e.client] || e.client || '', type: e.programType || e.serviceType || '' }));
-  const cols = [
-    ['title', 'Programa / proyecto', 'text'],
-    ['clientName', 'Cliente', 'text'],
-    ['type', 'Tipo', 'text'],
-    ['state', 'Estado', 'text'],
-    ['revenue', 'Revenue'],
-    ['soldHours', 'Horas vendidas'],
-    ['realHours', 'Horas reales'],
-    ['rateSold', 'Valor hora vendido'],
-    ['rateReal', 'Valor hora real'],
-    ['rateDeviation', 'Desvío'],
-    ['progress', 'Avance'],
-    ['milestones', 'Hitos (logrados/total)'],
-    ['period', 'Horas en el período'],
-  ];
-  const { key, dir } = state.finSort;
-  rows.sort((a, b) => {
-    const va = a[key];
-    const vb = b[key];
-    if (typeof va === 'string') return dir * va.localeCompare(vb, 'es');
-    return dir * ((va ?? Infinity) - (vb ?? Infinity));
+function setHeader(title, subtitle, crumbs = []) {
+  $('#title').textContent = title;
+  $('#subtitle').innerHTML = subtitle || '';
+  $('#crumbs').innerHTML = crumbs.map(([l, h]) => (h ? `<a href="${h}">${esc(l)}</a>` : esc(l))).join(' / ');
+  document.title = `${title} · Rendimientos`;
+}
+
+// ---------- navegación lateral ----------
+function teamsIndex() {
+  const p = period();
+  const teams = new Map();
+  for (const t of M.tasks) {
+    if (!t.team) continue;
+    let x = teams.get(t.team);
+    if (!x) teams.set(t.team, (x = { name: t.team, units: new Map(), people: new Set() }));
+    x.units.set(t.unit, (x.units.get(t.unit) || 0) + 1);
+    if (p.set.has(t.week)) x.people.add(t.person);
+  }
+  for (const x of teams.values()) x.unit = [...x.units.entries()].sort((a, b) => b[1] - a[1])[0][0];
+  return [...teams.values()].sort((a, b) => a.unit.localeCompare(b.unit, 'es') || a.name.localeCompare(b.name, 'es'));
+}
+function renderNav(active) {
+  const teams = teamsIndex();
+  let html = '';
+  let unit = null;
+  for (const t of teams) {
+    if (t.unit !== unit && t.unit !== t.name) {
+      html += `<div class="nav-unit">${esc(t.unit)}</div>`;
+    }
+    unit = t.unit;
+    html += `<a class="nav-item${active === `team:${t.name}` ? ' active' : ''}" href="#/equipo/${enc(t.name)}"><span>${esc(t.name)}</span><span class="count">${t.people.size || ''}</span></a>`;
+  }
+  $('#team-nav').innerHTML = html;
+  document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === active));
+}
+
+// ---------- vistas ----------
+function viewHome() {
+  const p = period();
+  const cur = M.tasks.filter((t) => p.set.has(t.week) && billingOk(t));
+  const prev = M.tasks.filter((t) => p.prevSet.has(t.week) && billingOk(t));
+  const s = summarize(cur, p.weeks.length);
+  const sp = summarize(prev, p.prev.length);
+  setHeader('Resumen', `Últimas ${p.weeks.length} semanas completas · del ${p.weeks[0]} al ${p.weeks[p.weeks.length - 1]}`);
+  renderNav('home');
+
+  const teams = teamsIndex()
+    .map((tm) => {
+      const tc = cur.filter((t) => t.team === tm.name);
+      const tp = prev.filter((t) => t.team === tm.name);
+      return { ...tm, s: summarize(tc, p.weeks.length), sp: summarize(tp, p.prev.length) };
+    })
+    .filter((x) => x.s.hours > 0)
+    .sort((a, b) => b.s.hours - a.s.hours);
+
+  $('#view').innerHTML = `
+    ${kpis([
+      ['Horas cerradas', `${nf0.format(s.hours)} ${delta(s.hours, sp.hours)}`, `${nf0.format(s.perWeek)} h por semana`],
+      ['Personas con horas', nf0.format(s.people.size), `en ${teams.length} equipos`],
+      ['Velocity promedio', `${nf1.format(s.perPersonWeek)} h ${delta(s.perPersonWeek, sp.perPersonWeek)}`, 'por persona y semana'],
+      ['Horas facturables', pct(s.billablePct), 'del total cerrado'],
+      ['Real vs. estimado', pct(s.accuracy), 'más de 100% = llevó más de lo estimado'],
+    ])}
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-head"><h2>Horas cerradas por semana</h2><span class="muted small">Todo el proyecto</span></div>
+      <div class="chart-wrap"><canvas id="c-home"></canvas></div>
+    </div>
+    <div class="card-head"><h2>Equipos</h2><span class="muted small">Elegí un equipo para ver a su gente</span></div>
+    <section class="tiles" style="margin-bottom:16px">
+      ${teams
+        .map(
+          (tm) => `<a class="tile" href="#/equipo/${enc(tm.name)}">
+            <div class="tile-head"><div style="min-width:0"><div class="tile-name">${esc(tm.name)}</div><div class="tile-sub">${esc(tm.unit !== tm.name ? tm.unit : 'Equipo')} · ${tm.s.people.size} personas</div></div></div>
+            <div class="tile-stats">
+              <div><div class="big">${nf1.format(tm.s.perPersonWeek)} <small>h/sem</small></div><div class="small muted">por persona ${delta(tm.s.perPersonWeek, tm.sp.perPersonWeek)}</div></div>
+              ${sparkline(tm.s.byWeek, p.weeks, 96, 30)}
+            </div>
+            <div class="muted small">${nf0.format(tm.s.hours)} h cerradas · ${pct(tm.s.billablePct)} facturable</div>
+          </a>`
+        )
+        .join('')}
+    </section>
+    <div class="grid cols-2">
+      <div class="card"><div class="card-head"><h2>Clientes con más horas</h2></div>${barList(sumBy(cur, (t) => t.client), { name: clientName, limit: 10 })}</div>
+      <div class="card"><div class="card-head"><h2>Programas con más horas</h2></div>${barList(sumBy(cur, (t) => t.epic || 0), { name: epicName, limit: 10 })}</div>
+    </div>`;
+  weeklyChart($('#c-home'), p.weeks, [{ label: 'Horas', data: p.weeks.map((w) => s.byWeek.get(w) || 0), color: '--series-1' }]);
+}
+
+function viewTeam(team) {
+  const p = period();
+  const all = M.tasks.filter((t) => t.team === team && billingOk(t));
+  const cur = all.filter((t) => p.set.has(t.week));
+  const prev = all.filter((t) => p.prevSet.has(t.week));
+  const s = summarize(cur, p.weeks.length);
+  const sp = summarize(prev, p.prev.length);
+  const unit = cur[0]?.unit || all[0]?.unit || '';
+  setHeader(team, `${unit && unit !== team ? esc(unit) + ' · ' : ''}${s.people.size} personas con horas en las últimas ${p.weeks.length} semanas`, [['Resumen', '#/'], ['Equipos'], [team]]);
+  renderNav(`team:${team}`);
+
+  const people = [...s.people].map((k) => {
+    const pc = cur.filter((t) => t.person === k);
+    const pp = prev.filter((t) => t.person === k);
+    const ps = summarize(pc, p.weeks.length);
+    const topClient = sumBy(pc, (t) => t.client)[0];
+    return { key: k, name: personName(k), s: ps, sp: summarize(pp, p.prev.length), topClient };
   });
+  const sorters = {
+    hours: (a, b) => b.s.hours - a.s.hours,
+    name: (a, b) => a.name.localeCompare(b.name, 'es'),
+    delta: (a, b) => (b.s.hours / (b.sp.hours || 1)) - (a.s.hours / (a.sp.hours || 1)),
+    accuracy: (a, b) => (b.s.accuracy ?? 0) - (a.s.accuracy ?? 0),
+  };
+  const q = state.teamSearch.toLowerCase();
+  const shown = people.filter((x) => !q || x.name.toLowerCase().includes(q)).sort(sorters[state.teamSort]);
+  const maxH = Math.max(...people.map((x) => x.s.hours), 1);
+
+  $('#view').innerHTML = `
+    ${kpis([
+      ['Velocity del equipo', `${nf1.format(s.perPersonWeek)} h ${delta(s.perPersonWeek, sp.perPersonWeek)}`, 'por persona y semana'],
+      ['Horas cerradas', `${nf0.format(s.hours)} ${delta(s.hours, sp.hours)}`, `${nf0.format(s.perWeek)} h por semana`],
+      ['Tasks cerradas', nf0.format(s.tasks), ''],
+      ['Horas facturables', pct(s.billablePct), ''],
+      ['Real vs. estimado', pct(s.accuracy), 'más de 100% = llevó más de lo estimado'],
+    ])}
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-head"><h2>Horas del equipo por semana</h2></div>
+      <div class="chart-wrap"><canvas id="c-team"></canvas></div>
+    </div>
+    <div class="card-head"><h2>Personas</h2></div>
+    <div class="toolbar">
+      <input type="search" id="team-search" placeholder="Buscar persona…" value="${esc(state.teamSearch)}" />
+      <label class="small muted">Ordenar por
+        <select id="team-sort">
+          <option value="hours">Más horas</option>
+          <option value="delta">Mayor crecimiento</option>
+          <option value="accuracy">Real vs. estimado</option>
+          <option value="name">Nombre</option>
+        </select>
+      </label>
+    </div>
+    <section class="tiles" style="margin-bottom:16px">
+      ${shown
+        .map(
+          (x) => `<a class="tile" href="#/equipo/${enc(team)}/persona/${enc(x.key)}">
+            <div class="tile-head">${avatar(x.key)}<div style="min-width:0"><div class="tile-name">${esc(x.name)}</div><div class="tile-sub">${x.topClient ? 'Más horas en ' + esc(clientName(x.topClient[0])) : ''}</div></div></div>
+            <div class="tile-stats">
+              <div><div class="big">${nf1.format(x.s.perWeek)} <small>h/sem</small></div><div class="small">${delta(x.s.hours, x.sp.hours) || '&nbsp;'}</div></div>
+              ${sparkline(x.s.byWeek, p.weeks, 96, 30)}
+            </div>
+            <div class="meter" title="${pct(x.s.hours / s.hours)} de las horas del equipo"><span style="width:${((x.s.hours / maxH) * 100).toFixed(1)}%"></span></div>
+            <div class="muted small">${nf0.format(x.s.hours)} h · ${x.s.weeksActive}/${p.weeks.length} semanas con carga · real vs. est. ${pct(x.s.accuracy)}</div>
+          </a>`
+        )
+        .join('') || '<div class="empty">Nadie con horas en este período.</div>'}
+    </section>
+    <div class="grid cols-2">
+      <div class="card"><div class="card-head"><h2>Dónde va el tiempo: clientes</h2></div>${barList(sumBy(cur, (t) => t.client), { name: clientName })}</div>
+      <div class="card"><div class="card-head"><h2>Dónde va el tiempo: programas</h2></div>${barList(sumBy(cur, (t) => t.epic || 0), { name: epicName })}</div>
+    </div>`;
+  $('#team-sort').value = state.teamSort;
+  $('#team-sort').addEventListener('change', (e) => { state.teamSort = e.target.value; route(); });
+  $('#team-search').addEventListener('input', (e) => {
+    state.teamSearch = e.target.value;
+    const pos = e.target.selectionStart;
+    route();
+    const el = $('#team-search');
+    el.focus();
+    el.setSelectionRange(pos, pos);
+  });
+  weeklyChart($('#c-team'), p.weeks, [{ label: 'Horas', data: p.weeks.map((w) => s.byWeek.get(w) || 0), color: '--series-1' }]);
+}
+
+function viewPerson(team, key) {
+  const p = period();
+  const mine = M.tasks.filter((t) => t.person === key && billingOk(t));
+  const cur = mine.filter((t) => p.set.has(t.week));
+  const prev = mine.filter((t) => p.prevSet.has(t.week));
+  const s = summarize(cur, p.weeks.length);
+  const sp = summarize(prev, p.prev.length);
+  const name = personName(key);
+  const teamTasks = M.tasks.filter((t) => t.team === team && p.set.has(t.week) && billingOk(t));
+  // promedio del equipo por persona activa en cada semana
+  const avg = p.weeks.map((w) => {
+    const wk = teamTasks.filter((t) => t.week === w);
+    const ppl = new Set(wk.map((t) => t.person)).size;
+    return ppl ? wk.reduce((x, t) => x + t.hours, 0) / ppl : 0;
+  });
+  const teams = sumBy(cur, (t) => t.team);
+  setHeader(name, `${esc(key)} · ${teams.map(([t, h]) => `${esc(t)} ${nf0.format(h)} h`).join(' · ') || 'sin horas en el período'}`, [['Resumen', '#/'], [team, `#/equipo/${enc(team)}`], [name]]);
+  $('#title').insertAdjacentHTML('afterbegin', avatar(key, 'title-avatar'));
+  renderNav(`team:${team}`);
+  const recent = [...cur].sort((a, b) => (b.closed || '').localeCompare(a.closed || '')).slice(0, 60);
+  const ado = M.ado ? `https://dev.azure.com/${enc(M.ado.org)}/${enc(M.ado.project)}/_workitems/edit/` : null;
+
+  $('#view').innerHTML = `
+    ${kpis([
+      ['Velocity', `${nf1.format(s.perWeek)} h ${delta(s.hours, sp.hours)}`, `por semana · equipo: ${nf1.format(avg.reduce((a, b) => a + b, 0) / (avg.filter(Boolean).length || 1))} h`],
+      ['Horas cerradas', nf0.format(s.hours), `${s.weeksActive} de ${p.weeks.length} semanas con carga`],
+      ['Tasks cerradas', nf0.format(s.tasks), s.tasks ? `${nf1.format(s.hours / s.tasks)} h por task` : ''],
+      ['Real vs. estimado', pct(s.accuracy), 'más de 100% = llevó más de lo estimado'],
+      ['Horas facturables', pct(s.billablePct), ''],
+    ])}
+    <div class="card" style="margin-bottom:16px">
+      <div class="card-head"><h2>Horas por semana</h2><span class="muted small">Comparado con el promedio por persona de ${esc(team)}</span></div>
+      <div class="chart-wrap"><canvas id="c-person"></canvas></div>
+    </div>
+    <div class="grid cols-2" style="margin-bottom:16px">
+      <div class="card"><div class="card-head"><h2>Clientes</h2></div>${barList(sumBy(cur, (t) => t.client), { name: clientName })}</div>
+      <div class="card"><div class="card-head"><h2>Programas</h2></div>${barList(sumBy(cur, (t) => t.epic || 0), { name: epicName })}</div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Tasks cerradas</h2><span class="muted small">${recent.length < cur.length ? `Últimas ${recent.length} de ${cur.length}` : `${cur.length} en el período`}</span></div>
+      <div class="table-wrap"><table>
+        <thead><tr><th class="text">Cerrada</th><th class="text">Task</th><th class="text">Sprint</th><th class="text">Cliente</th><th class="text">Programa</th><th>Horas</th><th>Estimado</th></tr></thead>
+        <tbody>${recent
+          .map(
+            (t) => `<tr><td class="text">${esc(t.closed)}</td><td class="text wrap">${ado ? `<a class="ext" href="${ado}${t.id}" target="_blank" rel="noopener">${esc(t.title || t.id)}</a>` : esc(t.title)}</td><td class="text">${esc(t.sprint || '–')}</td><td class="text">${esc(clientName(t.client))}</td><td class="text wrap">${esc(t.epic ? epicName(t.epic) : '–')}</td><td>${nf1.format(t.hours)}${t.hoursSource === 'real' ? '' : ' <span class="pill" title="Sin horas completadas: se usa la estimación">est.</span>'}</td><td>${t.estimate ? nf1.format(t.estimate) : '–'}</td></tr>`
+          )
+          .join('')}</tbody>
+      </table></div>
+    </div>`;
+  weeklyChart($('#c-person'), p.weeks, [
+    { label: name, data: p.weeks.map((w) => s.byWeek.get(w) || 0), color: '--series-1' },
+    { label: `Promedio por persona en ${team}`, data: avg, color: '--avg', type: 'line' },
+  ]);
+}
+
+function viewFinance() {
+  const p = period();
+  setHeader('Valor hora por programa', 'Revenue del Epic ÷ horas vendidas (Effort Total) vs. ÷ horas reales (Effort Real Total)');
+  renderNav('finance');
+  const f = state.fin;
+  const hoursPeriod = new Map();
+  for (const t of M.tasks) if (t.epic && p.set.has(t.week)) hoursPeriod.set(t.epic, (hoursPeriod.get(t.epic) || 0) + t.hours);
+  const base = M.epics
+    .filter((e) => !f.complete || (e.revenue > 0 && e.soldHours > 0 && e.realHours > 0))
+    .map((e) => ({ ...e, clientName: clientName(e.client), type: e.programType || e.serviceType || '', period: hoursPeriod.get(e.id) || 0 }));
+  const clients = [...new Set(base.map((e) => e.client))].sort((a, b) => clientName(a).localeCompare(clientName(b), 'es'));
+  const types = [...new Set(base.map((e) => e.type).filter(Boolean))].sort();
+  const q = f.q.toLowerCase();
+  const rows = base
+    .filter((e) => (!f.client || e.client === f.client) && (!f.type || e.type === f.type) && (!q || `${e.title} ${e.clientName} ${e.program}`.toLowerCase().includes(q)))
+    .sort((a, b) => {
+      const va = a[f.sort];
+      const vb = b[f.sort];
+      if (typeof va === 'string') return f.dir * va.localeCompare(vb, 'es');
+      return f.dir * ((va ?? Infinity) - (vb ?? Infinity));
+    });
+  const tot = rows.reduce((a, r) => ({ rev: a.rev + r.revenue, sold: a.sold + r.soldHours, real: a.real + r.realHours }), { rev: 0, sold: 0, real: 0 });
+  const rs = tot.sold ? tot.rev / tot.sold : null;
+  const rr = tot.real ? tot.rev / tot.real : null;
+  const under = rows.filter((r) => r.rateDeviation != null && r.rateDeviation <= -0.1).length;
   const dev = (v) => {
     if (v == null) return '–';
     const cls = v <= -0.1 ? 'bad' : v >= 0.1 ? 'good' : 'warn';
     const icon = v <= -0.1 ? '▼' : v >= 0.1 ? '▲' : '●';
-    return `<span class="${cls}">${icon} ${v > 0 ? '+' : ''}${fmt0.format(v * 100)}%</span>`;
+    return `<span class="${cls}">${icon} ${v > 0 ? '+' : ''}${nf0.format(v * 100)}%</span>`;
   };
-  const totRev = rows.reduce((s, r) => s + r.revenue, 0);
-  const totSold = rows.reduce((s, r) => s + r.soldHours, 0);
-  const totReal = rows.reduce((s, r) => s + r.realHours, 0);
-  const tSold = totSold ? totRev / totSold : null;
-  const tReal = totReal ? totRev / totReal : null;
-  const head = cols
-    .map(([k, l, cls]) => `<th data-key="${k}" class="${cls || ''}" ${key === k ? `aria-sort="${dir > 0 ? 'ascending' : 'descending'}"` : ''}>${l}</th>`)
-    .join('');
-  const body = rows
-    .map(
-      (r) => `<tr data-epic="${r.id}">
-      <td class="text">${esc(r.title)}</td>
-      <td class="text">${esc(r.clientName)}</td>
-      <td class="text">${esc(r.type)}</td>
-      <td class="text">${esc(r.state)}</td>
-      <td>${fmt0.format(r.revenue)} ${esc(r.currency)}</td>
-      <td>${fmt0.format(r.soldHours)}</td>
-      <td>${fmt0.format(r.realHours)}</td>
-      <td>${r.rateSold ? fmt2.format(r.rateSold) : '–'}</td>
-      <td>${r.rateReal ? fmt2.format(r.rateReal) : '–'}</td>
-      <td>${dev(r.rateDeviation)}</td>
-      <td>${r.progress ? `${r.progress}%` : '–'}</td>
-      <td>${r.milestones ? `${r.milestonesAchieved}/${r.milestones}` : '–'}</td>
-      <td>${fmt0.format(r.period)}</td>
-    </tr>`
-    )
-    .join('');
-  const foot = `<tfoot><tr><th class="text">Total (${rows.length})</th><th></th><th></th><th></th><th>${fmt0.format(totRev)}</th><th>${fmt0.format(totSold)}</th><th>${fmt0.format(totReal)}</th><th>${tSold ? fmt2.format(tSold) : '–'}</th><th>${tReal ? fmt2.format(tReal) : '–'}</th><th>${dev(tSold && tReal ? tReal / tSold - 1 : null)}</th><th></th><th></th><th></th></tr></tfoot>`;
-  $('#finance').innerHTML = `<thead><tr>${head}</tr></thead><tbody>${body || '<tr><td class="text">Sin programas para estos filtros</td></tr>'}</tbody>${foot}`;
+  const cols = [
+    ['title', 'Programa', 'text'], ['clientName', 'Cliente', 'text'],
+    ['revenue', 'Revenue'], ['soldHours', 'Horas vend.'], ['realHours', 'Horas reales'],
+    ['rateSold', 'Valor hora vend.'], ['rateReal', 'Valor hora real'], ['rateDeviation', 'Desvío'],
+    ['progress', 'Avance'], ['milestones', 'Hitos'], ['period', `Horas últ. ${p.weeks.length} sem`],
+  ];
+  $('#view').innerHTML = `
+    ${kpis([
+      ['Programas', nf0.format(rows.length), `${under} rinden 10% o más por debajo de lo vendido`],
+      ['Revenue', nf0.format(tot.rev), 'suma de los programas listados'],
+      ['Valor hora vendido', rs ? nf2.format(rs) : '–', 'ponderado por horas'],
+      ['Valor hora real', rr ? nf2.format(rr) : '–', 'ponderado por horas'],
+      ['Desvío', rs && rr ? dev(rr / rs - 1) : '–', 'real vs. vendido'],
+    ])}
+    <div class="card">
+      <div class="toolbar">
+        <input type="search" id="fin-q" placeholder="Buscar programa o cliente…" value="${esc(f.q)}" />
+        <select id="fin-client"><option value="">Todos los clientes</option>${clients.map((c) => `<option value="${esc(c)}">${esc(clientName(c))}</option>`).join('')}</select>
+        <select id="fin-type"><option value="">Todos los tipos</option>${types.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select>
+        <label class="small muted"><input type="checkbox" id="fin-complete" ${f.complete ? 'checked' : ''} /> Solo con revenue y horas cargadas</label>
+      </div>
+      <div class="table-wrap"><table id="fin-table">
+        <thead><tr>${cols.map(([k, l, c]) => `<th class="sortable ${c || ''}" data-key="${k}" ${f.sort === k ? `aria-sort="${f.dir > 0 ? 'ascending' : 'descending'}"` : ''}>${l}</th>`).join('')}</tr></thead>
+        <tbody>${rows
+          .map(
+            (r) => `<tr>
+              <td class="text wrap">${M.ado ? `<a class="ext" href="https://dev.azure.com/${enc(M.ado.org)}/${enc(M.ado.project)}/_workitems/edit/${r.id}" target="_blank" rel="noopener">${esc(r.title)}</a>` : esc(r.title)}${r.type ? ` <span class="pill">${esc(r.type)}</span>` : ''}</td>
+              <td class="text wrap" style="min-width:120px;max-width:180px">${esc(r.clientName)}</td>
+              <td>${nf0.format(r.revenue)} <span class="muted small">${esc(r.currency)}</span></td>
+              <td>${nf0.format(r.soldHours)}</td><td>${nf0.format(r.realHours)}</td>
+              <td>${r.rateSold ? nf2.format(r.rateSold) : '–'}</td><td>${r.rateReal ? nf2.format(r.rateReal) : '–'}</td>
+              <td>${dev(r.rateDeviation)}</td>
+              <td>${r.progress ? r.progress + '%' : '–'}</td>
+              <td>${r.milestones ? `${r.milestonesAchieved}/${r.milestones}` : '–'}</td>
+              <td>${r.period ? nf0.format(r.period) : '–'}</td>
+            </tr>`
+          )
+          .join('') || '<tr><td class="text" colspan="11">Sin programas para estos filtros</td></tr>'}</tbody>
+      </table></div>
+    </div>`;
+  $('#fin-client').value = f.client;
+  $('#fin-type').value = f.type;
+  $('#fin-client').addEventListener('change', (e) => { f.client = e.target.value; route(); });
+  $('#fin-type').addEventListener('change', (e) => { f.type = e.target.value; route(); });
+  $('#fin-complete').addEventListener('change', (e) => { f.complete = e.target.checked; route(); });
+  $('#fin-q').addEventListener('input', (e) => {
+    f.q = e.target.value;
+    const pos = e.target.selectionStart;
+    route();
+    $('#fin-q').focus();
+    $('#fin-q').setSelectionRange(pos, pos);
+  });
+  $('#fin-table thead').addEventListener('click', (e) => {
+    const th = e.target.closest('th');
+    if (!th) return;
+    f.dir = f.sort === th.dataset.key ? -f.dir : 1;
+    f.sort = th.dataset.key;
+    route();
+  });
 }
 
-function render() {
+// ---------- router ----------
+function route() {
   if (!M) return;
-  const f = filters();
-  if (f.from > f.to) [f.from, f.to] = [f.to, f.from];
-  const tasks = filteredTasks(f);
-  kpis(tasks, f);
-  const fin = state.group === 'finance';
-  $('#velocity-view').hidden = fin;
-  $('#finance-view').hidden = !fin;
-  if (fin) {
-    renderFinance(f, tasks);
-  } else {
-    const rows = aggregate(tasks, groupers[state.group].key);
-    renderTable(rows, f);
-    renderChart(rows, f);
-  }
+  charts.forEach((c) => c.destroy());
+  charts = [];
+  const parts = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
+  if (parts[0] === 'equipo' && parts[1] && parts[2] === 'persona' && parts[3]) viewPerson(parts[1], parts[3]);
+  else if (parts[0] === 'equipo' && parts[1]) viewTeam(parts[1]);
+  else if (parts[0] === 'valor-hora') viewFinance();
+  else viewHome();
 }
+let lastHash = location.hash;
+window.addEventListener('hashchange', () => {
+  // Al cambiar de equipo se limpia la búsqueda de personas.
+  if (location.hash.split('/persona')[0] !== lastHash.split('/persona')[0]) state.teamSearch = '';
+  lastHash = location.hash;
+  route();
+  window.scrollTo(0, 0);
+});
 
-// Eventos
-function selectTab(group) {
-  const b = document.querySelector(`.tabs button[data-group="${group}"]`);
-  if (!b) return;
-  document.querySelectorAll('.tabs button').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
-  state.group = group;
-  if (location.hash.slice(1) !== group) history.replaceState(null, '', `#${group}`);
-  render();
-}
-document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => selectTab(b.dataset.group)));
-if (location.hash) selectTab(location.hash.slice(1));
-if (window.Chart) Chart.defaults.locale = 'es-AR';
-FILTERS.forEach((f) => $(`#f-${f}`).addEventListener('change', render));
-$('#only-revenue').addEventListener('change', render);
-$('#clear').addEventListener('click', () => {
-  ['unit', 'team', 'client', 'epic', 'person', 'billing'].forEach((f) => ($(`#f-${f}`).value = ''));
-  render();
+// ---------- controles globales ----------
+document.querySelectorAll('#period button').forEach((b) => {
+  b.setAttribute('aria-pressed', String(Number(b.dataset.weeks) === state.weeks));
+  b.addEventListener('click', () => {
+    state.weeks = Number(b.dataset.weeks);
+    document.querySelectorAll('#period button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    route();
+  });
 });
-$('#table').addEventListener('click', (e) => {
-  const th = e.target.closest('th');
-  if (th) {
-    const k = th.dataset.key;
-    if (k === 'trend') return;
-    state.sort = { key: k, dir: state.sort.key === k ? -state.sort.dir : k === 'name' ? 1 : -1 };
-    return render();
-  }
-  const tr = e.target.closest('tr[data-key]');
-  if (!tr) return;
-  const target = { person: '#f-person', client: '#f-client', epic: '#f-epic', team: '#f-team' }[state.group];
-  const sel = $(target);
-  if ([...sel.options].some((o) => o.value === tr.dataset.key)) {
-    sel.value = tr.dataset.key;
-    render();
-  }
-});
-$('#finance').addEventListener('click', (e) => {
-  const th = e.target.closest('thead th');
-  if (th) {
-    const k = th.dataset.key;
-    state.finSort = { key: k, dir: state.finSort.key === k ? -state.finSort.dir : 1 };
-    render();
-  }
-});
+$('#billing').addEventListener('change', (e) => { state.billing = e.target.value; route(); });
 $('#refresh').addEventListener('click', async () => {
   await fetch('api/refresh', { method: 'POST' });
-  $('#status').textContent = 'Actualizando desde Azure DevOps… (tarda unos minutos)';
+  $('#status').textContent = 'Actualizando desde Azure DevOps…';
   const poll = async () => {
     const s = await (await fetch('api/status')).json();
-    if (s.refreshing) return setTimeout(poll, 5000);
-    if (s.error) $('#status').textContent = `Error al actualizar: ${s.error}`;
+    if (s.refreshing) return setTimeout(poll, 4000);
+    if (s.error) $('#status').textContent = `Error: ${s.error}`;
     else load();
   };
   setTimeout(poll, 3000);
 });
-window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', render);
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', route);
 
 load();
