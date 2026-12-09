@@ -123,6 +123,8 @@ const TASK_FIELDS = [
   'Custom.Client',
   'Custom.Tipodehora',
   'Microsoft.VSTS.Common.Activity',
+  'Microsoft.VSTS.Common.ActivatedDate',
+  'Microsoft.VSTS.Scheduling.StartDate',
   'System.Parent',
 ];
 
@@ -150,6 +152,11 @@ const EPIC_FIELDS = [
   'Custom.PorcentajedeAvance',
   'Custom.Project_Manager',
   'Custom.Country',
+  'System.CreatedDate',
+  'Microsoft.VSTS.Common.ActivatedDate',
+  'Microsoft.VSTS.Common.ClosedDate',
+  'Microsoft.VSTS.Scheduling.StartDate',
+  'Microsoft.VSTS.Scheduling.TargetDate',
 ];
 
 const MILESTONE_FIELDS = [

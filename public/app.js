@@ -573,6 +573,7 @@ function route() {
   else if (parts[0] === 'programa' && parts[1]) viewProgram(parts[1]);
   else if (parts[0] === 'proyeccion') viewProjection();
   else if (parts[0] === 'precision') viewPrecision(parts[1], parts[2]);
+  else if (parts[0] === 'rapidez') viewSpeed(parts[1], parts[2]);
   else if (parts[0] === 'calidad') viewQuality(parts[1], parts[2]);
   else viewHome();
 }

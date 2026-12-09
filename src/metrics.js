@@ -130,6 +130,7 @@ export function buildModel(raw, { now = new Date() } = {}) {
       continue;
     }
     const closed = (t['Microsoft.VSTS.Common.ClosedDate'] || '').slice(0, 10);
+    const cyc = cycleTime(t);
     const done = num(t['Microsoft.VSTS.Scheduling.CompletedWork']);
     const { sprintStart, ...rest } = b;
     tasks.push({
@@ -139,6 +140,8 @@ export function buildModel(raw, { now = new Date() } = {}) {
       closed,
       hours: done || b.estimate,
       hoursSource: done ? 'real' : 'estimada',
+      days: cyc.days,
+      daysSource: cyc.source,
     });
   }
 
@@ -186,6 +189,7 @@ export function buildModel(raw, { now = new Date() } = {}) {
       milestoneAmount: ms.reduce((s, m) => s + m.amount, 0),
       milestonesAchieved: ms.filter((m) => m.achieved || m.state === 'Done').length,
       periodHours: hoursByEpic.get(id) || 0,
+      ...epicDates(e, now),
     };
   });
 
@@ -209,6 +213,38 @@ export function buildModel(raw, { now = new Date() } = {}) {
     capacity,
     epics,
     milestones,
+  };
+}
+
+const round1 = (x) => Math.round(x * 10) / 10;
+const isoDay = (s) => (s ? String(s).slice(0, 10) : null);
+
+// Días corridos que llevó un Task: desde que pasó a "In Progress" (Activated Date) hasta que se cerró.
+// Si no hay fecha de activación se usa la fecha de inicio del Task (Start Date), que suele ser el inicio del sprint.
+export function cycleTime(t) {
+  const end = Date.parse(t['Microsoft.VSTS.Common.ClosedDate'] || '');
+  const act = Date.parse(t['Microsoft.VSTS.Common.ActivatedDate'] || '');
+  const start = Date.parse(t['Microsoft.VSTS.Scheduling.StartDate'] || '');
+  const [from, source] = Number.isFinite(act) ? [act, 'activado'] : Number.isFinite(start) ? [start, 'inicio'] : [NaN, null];
+  if (!Number.isFinite(end) || !Number.isFinite(from) || end < from) return { days: null, source: null };
+  return { days: round1((end - from) / DAY), source };
+}
+
+// Plazos de un programa (Epic): inicio, fin objetivo, fin real, días que llevó y demora contra el objetivo.
+export function epicDates(e, now = new Date()) {
+  const start = isoDay(e['Microsoft.VSTS.Scheduling.StartDate'] || e['Microsoft.VSTS.Common.ActivatedDate'] || e['System.CreatedDate']);
+  const target = isoDay(e['Microsoft.VSTS.Scheduling.TargetDate']);
+  const doneStates = ['Done', 'Closed'];
+  const end = doneStates.includes(e['System.State']) ? isoDay(e['Microsoft.VSTS.Common.ClosedDate']) : null;
+  const d = (a, b) => (a && b ? Math.round((Date.parse(b) - Date.parse(a)) / DAY) : null);
+  const todayIso = now.toISOString().slice(0, 10);
+  return {
+    startDate: start,
+    targetDate: target,
+    endDate: end,
+    durationDays: d(start, end || todayIso),
+    plannedDays: d(start, target),
+    delayDays: target ? d(target, end || todayIso) : null,
   };
 }
 
