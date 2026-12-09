@@ -72,7 +72,7 @@ La primera carga trae unos 6 meses de Tasks cerradas y tarda alrededor de 15 seg
 
 ## Publicarla
 
-Hay un `Dockerfile` listo. En Azure App Service (o cualquier servicio de contenedores): crear la app desde este repo o la imagen, cargar las variables de arriba como *Application settings* y listo. Si se publica en internet, definir `APP_USER` y `APP_PASSWORD`, porque la app muestra datos de rendimiento y facturación.
+Paso a paso para Azure App Service (Linux, Node 22) con deploy automático desde GitHub Actions: [docs/deploy-azure.md](docs/deploy-azure.md). También hay un `Dockerfile` por si se prefiere contenedor. Si se publica en internet, definir `APP_USER` y `APP_PASSWORD`, porque la app muestra datos de rendimiento y facturación.
 
 ## Tests
 

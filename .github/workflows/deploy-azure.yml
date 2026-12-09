@@ -1,0 +1,50 @@
+# Tests en cada PR; en cada push a main, tests + deploy a Azure App Service (Linux, Node 22).
+# Se activa el deploy cuando existen la variable AZURE_WEBAPP_NAME y el secret AZURE_WEBAPP_PUBLISH_PROFILE
+# (ver docs/deploy-azure.md). Sin ellos, solo corren los tests.
+name: Tests y deploy a Azure
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  deploy:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.AZURE_WEBAPP_NAME != ''
+    runs-on: ubuntu-latest
+    concurrency: deploy-azure
+    environment:
+      name: production
+      url: ${{ steps.deploy.outputs.webapp-url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Dependencias de producción
+        run: npm ci --omit=dev
+      - name: Armar paquete
+        run: zip -qr app.zip server.js package.json package-lock.json src public node_modules
+      - id: deploy
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ vars.AZURE_WEBAPP_NAME }}
+          publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+          package: app.zip
