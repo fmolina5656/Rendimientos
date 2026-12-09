@@ -129,6 +129,7 @@ app.post('/api/refresh', (req, res) => {
 
 // fileURLToPath da rutas válidas también en Windows (URL.pathname deja "/C:/...").
 const here = (p) => fileURLToPath(new URL(p, import.meta.url));
+app.get('/vendor/exceljs.min.js', (req, res) => res.sendFile(here('./node_modules/exceljs/dist/exceljs.min.js')));
 app.get('/vendor/chart.umd.js', (req, res) => res.sendFile(here('./node_modules/chart.js/dist/chart.umd.js')));
 app.use(express.static(here('./public')));
 

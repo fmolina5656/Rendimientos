@@ -118,6 +118,7 @@ const TASK_FIELDS = [
   'Microsoft.VSTS.Scheduling.OriginalEstimate',
   'Custom.Client',
   'Custom.Tipodehora',
+  'Microsoft.VSTS.Common.Activity',
   'System.Parent',
 ];
 

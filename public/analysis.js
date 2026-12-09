@@ -558,6 +558,7 @@ function viewProgram(id) {
         ms,
         { empty: 'Este programa no tiene hitos.' }
       )}</div>
+      ${projectionCard(e)}
       ${blocks.html}
       ${e ? `<p class="muted small" style="margin-top:12px">${adoLink(e.id, 'Abrir el Epic en Azure DevOps')}</p>` : ''}`;
     blocks.after();
@@ -641,4 +642,176 @@ function viewQuality(team, person) {
   barChart($('#c-q'), teams.map((t) => t.key), [{ label: 'Tasks completas', data: teams.map((t) => Math.round((t.q.score ?? 0) * 100)), color: '--series-1' }], {
     horizontal: true, unit: '%', max: 100, onClick: (i) => (location.hash = `#/calidad/${enc(teams[i].key)}`),
   });
+}
+
+// ---------- 6. Proyección por programa ----------
+const CLOSED_STATES = new Set(['Done', 'Removed', 'Closed', 'Cancelled', 'Rejected']);
+function projectionOf(e, pace) {
+  const byRemaining = e.completed + e.remaining;
+  const byProgress = e.progress > 0 && e.progress < 100 ? e.completed / (e.progress / 100) : null;
+  // Se toma el escenario más exigente de los dos (peor caso).
+  const projected = Math.max(byRemaining, byProgress || 0) || null;
+  const rateFinal = projected && e.revenue ? e.revenue / projected : null;
+  const rateSold = e.rateSold || (e.soldHours ? e.revenue / e.soldHours : null);
+  const toBurn = projected ? Math.max(0, projected - e.completed) : null;
+  const weeks = pace > 0 && toBurn != null ? toBurn / pace : null;
+  return {
+    byRemaining, byProgress, projected, rateFinal, rateSold, toBurn, pace, weeks,
+    end: weeks != null ? new Date(Date.now() + weeks * 7 * 86400000).toISOString().slice(0, 10) : null,
+    dev: rateFinal && rateSold ? rateFinal / rateSold - 1 : null,
+    overrun: projected && e.soldHours ? projected / e.soldHours - 1 : null,
+  };
+}
+function paceByEpic(weeks = 8) {
+  const last = new Date(Date.now() - (((new Date().getUTCDay() + 6) % 7) + 7) * 86400000).toISOString().slice(0, 10);
+  const first = new Date(Date.parse(last) - (weeks - 1) * 7 * 86400000).toISOString().slice(0, 10);
+  const m = new Map();
+  for (const t of M.tasks) if (t.epic && t.week >= first && t.week <= last) m.set(t.epic, (m.get(t.epic) || 0) + t.hours);
+  return new Map([...m].map(([k, v]) => [k, v / weeks]));
+}
+function projectionRows() {
+  const pace = paceByEpic();
+  return M.epics
+    .filter((e) => !CLOSED_STATES.has(e.state) && e.revenue > 0 && e.soldHours > 0 && e.completed > 0)
+    .map((e) => ({ ...e, clientName: clientName(e.client), pj: projectionOf(e, pace.get(e.id) || 0) }));
+}
+function viewProjection() {
+  renderNav('projection');
+  const rows = projectionRows().sort((a, b) => (a.pj.dev ?? 0) - (b.pj.dev ?? 0));
+  const usd = rows.filter((r) => r.currency === 'USD');
+  const risk = usd.filter((r) => r.pj.dev != null && r.pj.dev <= -0.1);
+  const extra = usd.reduce((a, r) => a + Math.max(0, (r.pj.projected || 0) - r.soldHours), 0);
+  setHeader('Proyección por programa', 'Programas activos. Total proyectado = el peor escenario entre (consumido + restante) y (consumido ÷ % de avance). Ritmo = horas cargadas por semana en las últimas 8 semanas.');
+  const top = rows.filter((r) => r.pj.dev != null).slice(0, 15);
+  $('#view').innerHTML = `
+    ${kpis([
+      ['Programas activos', nf0.format(rows.length), 'con revenue y horas consumidas'],
+      ['Terminarían bajo lo vendido', nf0.format(risk.length), 'valor hora final 10% o más abajo'],
+      ['Revenue de esos programas', `${nf0.format(risk.reduce((a, r) => a + r.revenue, 0))} <small class="muted">USD</small>`, ''],
+      ['Horas por encima de lo vendido', `${nf0.format(extra)} h`, 'proyectadas, programas en USD'],
+    ])}
+    ${chartCard('c-proj', 'Valor hora final proyectado vs. vendido: los 15 más desviados', 'Clic en un programa para ver su detalle', 460)}
+    <div class="card"><div class="card-head"><h2>Programas activos</h2><span class="muted small">Clic para ver el detalle del programa</span></div>${table(
+      [
+        ['Programa', 'text wrap', (r) => esc(r.title)], ['Cliente', 'text', (r) => esc(r.clientName)],
+        ['Revenue', '', (r) => `${nf0.format(r.revenue)} <small class="muted">${esc(r.currency)}</small>`],
+        ['Horas vend.', '', (r) => nf0.format(r.soldHours)], ['Consumidas', '', (r) => nf0.format(r.completed)],
+        ['Avance', '', (r) => (r.progress ? r.progress + '%' : '–')], ['Total proyectado', '', (r) => (r.pj.projected ? nf0.format(r.pj.projected) : '–')],
+        ['Valor hora vend.', '', (r) => (r.pj.rateSold ? nf2.format(r.pj.rateSold) : '–')], ['Valor hora final', '', (r) => (r.pj.rateFinal ? nf2.format(r.pj.rateFinal) : '–')],
+        ['Desvío', '', (r) => devHtml(r.pj.dev)], ['Ritmo', '', (r) => (r.pj.pace ? `${nf1.format(r.pj.pace)} h/sem` : '–')],
+        ['Fin estimado', '', (r) => (r.pj.end ? esc(r.pj.end) : r.pj.toBurn ? 'sin ritmo' : '–')],
+      ],
+      rows,
+      { href: (r) => `#/programa/${r.id}` }
+    )}</div>`;
+  barChart($('#c-proj'), top.map((r) => r.title), [{
+    label: 'Desvío del valor hora final', data: top.map((r) => Math.round(r.pj.dev * 100)),
+    color: top.map((r) => (r.pj.dev < 0 ? '--series-8' : '--series-1')),
+  }], { horizontal: true, unit: '%', onClick: (i) => (location.hash = `#/programa/${top[i].id}`) });
+}
+function projectionCard(e) {
+  if (!e || CLOSED_STATES.has(e.state) || !e.completed) return '';
+  const pj = projectionOf(e, paceByEpic().get(e.id) || 0);
+  return `<div class="card" style="margin-bottom:16px"><div class="card-head"><h2>Proyección al ritmo actual</h2><span class="muted small">peor escenario entre restante y % de avance</span></div>
+    <section class="kpis" style="margin:0">
+      ${[
+        ['Total proyectado', pj.projected ? `${nf0.format(pj.projected)} h` : '–', `vendidas: ${nf0.format(e.soldHours)} h`],
+        ['Valor hora final', pj.rateFinal ? nf2.format(pj.rateFinal) : '–', `vendido: ${pj.rateSold ? nf2.format(pj.rateSold) : '–'}`],
+        ['Desvío final', devHtml(pj.dev), 'vs. valor hora vendido'],
+        ['Ritmo', pj.pace ? `${nf1.format(pj.pace)} h/sem` : '–', 'últimas 8 semanas'],
+        ['Fin estimado', pj.end || '–', pj.toBurn ? `faltan ${nf0.format(pj.toBurn)} h` : ''],
+      ].map(([l, v, h]) => `<div class="kpi"><div class="label">${l}</div><div class="value">${v}</div><div class="hint">${h}</div></div>`).join('')}
+    </section></div>`;
+}
+
+// ---------- 7. Precisión de estimación ----------
+function precisionOf(tasks) {
+  const est = tasks.reduce((a, t) => a + t.estimate, 0);
+  const real = tasks.reduce((a, t) => a + t.hours, 0);
+  const within = tasks.filter((t) => Math.abs(t.hours / t.estimate - 1) <= 0.2).length;
+  const under = tasks.filter((t) => t.hours / t.estimate - 1 > 0.2).length;
+  return { n: tasks.length, est, real, ratio: est ? real / est : null, within: tasks.length ? within / tasks.length : null, under: tasks.length ? under / tasks.length : null, over: tasks.length ? (tasks.length - within - under) / tasks.length : null };
+}
+const ratioHtml = (r) => {
+  if (r == null) return '–';
+  const d = r - 1;
+  const cls = Math.abs(d) <= 0.1 ? 'good' : Math.abs(d) <= 0.25 ? 'warn' : 'bad';
+  return `<span class="${cls}">${pct(r)}</span>`;
+};
+function viewPrecision(kind, key) {
+  renderNav('precision');
+  const p = period();
+  state.precTeam ??= '';
+  const base = M.tasks.filter((t) => p.set.has(t.week) && billingOk(t) && t.hoursSource === 'real' && t.estimate > 0 && (!state.precTeam || t.team === state.precTeam));
+  const note = `Tasks cerradas en las últimas ${p.weeks.length} semanas que tienen estimación y horas completadas. 100% = se cumplió la estimación; más = llevó más horas.`;
+  const dims = { persona: { label: 'Persona', key: (t) => t.person, name: personName }, tipo: { label: 'Tipo de Task', key: (t) => t.activity || '', name: (k) => k || 'Sin tipo' } };
+  const teams = [...new Set(M.tasks.map((t) => t.team).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  const teamSel = `<select id="prec-team"><option value="">Todos los equipos</option>${teams.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join('')}</select>`;
+  const bindTeam = () => { $('#prec-team').value = state.precTeam; $('#prec-team').addEventListener('change', (e) => { state.precTeam = e.target.value; route(); }); };
+  if (kind && key != null) {
+    const d = dims[kind];
+    const other = dims[kind === 'persona' ? 'tipo' : 'persona'];
+    const ts = base.filter((t) => d.key(t) === key);
+    const q = precisionOf(ts);
+    const name = d.name(key);
+    setHeader(`Precisión: ${name}`, note, [['Precisión de estimación', '#/precision'], [name]]);
+    const byOther = [...new Set(ts.map(other.key))].map((k) => ({ k, label: esc(other.name(k)), q: precisionOf(ts.filter((t) => other.key(t) === k)) })).sort((a, b) => b.q.n - a.q.n);
+    const worst = [...ts].sort((a, b) => Math.abs(b.hours - b.estimate) - Math.abs(a.hours - a.estimate)).slice(0, 100);
+    $('#view').innerHTML = `
+      <div class="toolbar">${teamSel}</div>
+      ${kpis([
+        ['Real vs. estimado', ratioHtml(q.ratio), `${nf0.format(q.real)} h reales / ${nf0.format(q.est)} h estimadas`],
+        ['Dentro de ±20%', pct(q.within), `${nf0.format(q.n)} Tasks`],
+        ['Llevaron más', pct(q.under), 'más de 20% sobre lo estimado'],
+        ['Llevaron menos', pct(q.over), 'más de 20% bajo lo estimado'],
+      ])}
+      <div class="card" style="margin-bottom:16px"><div class="card-head"><h2>Por ${other.label.toLowerCase()}</h2></div>${table(
+        [[other.label, 'text', (r) => r.label], ['Tasks', '', (r) => nf0.format(r.q.n)], ['Estimado', '', (r) => `${nf0.format(r.q.est)} h`], ['Real', '', (r) => `${nf0.format(r.q.real)} h`], ['Real vs. est.', '', (r) => ratioHtml(r.q.ratio)], ['Dentro de ±20%', '', (r) => pct(r.q.within)]],
+        byOther,
+        { href: (r) => `#/precision/${kind === 'persona' ? 'tipo' : 'persona'}/${enc(r.k)}` }
+      )}</div>
+      <div class="card"><div class="card-head"><h2>Tasks con más diferencia</h2><span class="muted small">${worst.length} de ${ts.length}</span></div>${table(
+        [
+          ['Cerrada', 'text', (t) => esc(t.closed)], ['Task', 'text wrap', (t) => adoLink(t.id, t.title || t.id)],
+          [other.label, 'text', (t) => esc(other.name(other.key(t)))], ['Estimado', '', (t) => nf1.format(t.estimate)], ['Real', '', (t) => nf1.format(t.hours)],
+          ['Diferencia', '', (t) => { const df = t.hours - t.estimate; return `<span class="${df > 0 ? 'bad' : 'good'}">${df > 0 ? '+' : ''}${nf1.format(df)} h</span>`; }],
+        ],
+        worst
+      )}</div>`;
+    bindTeam();
+    return;
+  }
+  state.precDim ??= 'persona';
+  const d = dims[state.precDim];
+  const q = precisionOf(base);
+  const rows = [...new Set(base.map(d.key))].map((k) => ({ k, label: esc(d.name(k)), q: precisionOf(base.filter((t) => d.key(t) === k)) }))
+    .filter((r) => r.q.n >= 3).sort((a, b) => Math.abs(b.q.ratio - 1) - Math.abs(a.q.ratio - 1));
+  const top = rows.slice(0, 20);
+  setHeader('Precisión de estimación', note);
+  $('#view').innerHTML = `
+    <div class="toolbar">
+      <div class="seg" id="prec-dim"><button data-v="persona">Por persona</button><button data-v="tipo">Por tipo de Task</button></div>
+      ${teamSel}
+    </div>
+    ${kpis([
+      ['Real vs. estimado', ratioHtml(q.ratio), `${nf0.format(q.real)} h reales / ${nf0.format(q.est)} h estimadas`],
+      ['Dentro de ±20%', pct(q.within), `${nf0.format(q.n)} Tasks`],
+      ['Llevaron más', pct(q.under), 'más de 20% sobre lo estimado'],
+      ['Llevaron menos', pct(q.over), 'más de 20% bajo lo estimado'],
+    ])}
+    ${chartCard('c-prec', `Desvío real vs. estimado: los ${top.length} más desviados`, 'Positivo = llevó más de lo estimado · clic para ver el detalle', Math.max(240, top.length * 26))}
+    <div class="card">${table(
+      [[d.label, 'text', (r) => r.label], ['Tasks', '', (r) => nf0.format(r.q.n)], ['Estimado', '', (r) => `${nf0.format(r.q.est)} h`], ['Real', '', (r) => `${nf0.format(r.q.real)} h`], ['Real vs. est.', '', (r) => ratioHtml(r.q.ratio)], ['Dentro de ±20%', '', (r) => pct(r.q.within)], ['Llevaron más', '', (r) => pct(r.q.under)], ['Llevaron menos', '', (r) => pct(r.q.over)]],
+      rows,
+      { href: (r) => `#/precision/${state.precDim}/${enc(r.k)}`, empty: 'Sin Tasks con estimación y horas en este período.' }
+    )}<p class="muted small">Se muestran grupos con al menos 3 Tasks.</p></div>`;
+  document.querySelectorAll('#prec-dim button').forEach((b) => {
+    b.setAttribute('aria-pressed', String(b.dataset.v === state.precDim));
+    b.addEventListener('click', () => { state.precDim = b.dataset.v; route(); });
+  });
+  bindTeam();
+  barChart($('#c-prec'), top.map((r) => d.name(r.k)), [{
+    label: 'Desvío', data: top.map((r) => Math.round((r.q.ratio - 1) * 100)),
+    color: top.map((r) => (r.q.ratio > 1 ? '--series-8' : '--series-1')),
+  }], { horizontal: true, unit: '%', onClick: (i) => (location.hash = `#/precision/${state.precDim}/${enc(top[i].k)}`) });
 }

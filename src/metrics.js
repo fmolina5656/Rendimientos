@@ -116,6 +116,7 @@ export function buildModel(raw, { now = new Date() } = {}) {
       sprintStart: isSprint ? it.start : null,
       estimate: num(t['Microsoft.VSTS.Scheduling.OriginalEstimate']),
       billing: t['Custom.Tipodehora'] || '',
+      activity: t['Microsoft.VSTS.Common.Activity'] || '',
       client: seeClient(t['Custom.Client']),
       epic: epicOf(t['System.Parent']),
     };
@@ -179,6 +180,7 @@ export function buildModel(raw, { now = new Date() } = {}) {
       rateReal,
       rateDeviation: rateSold && rateReal ? rateReal / rateSold - 1 : null,
       progress: num(e['Custom.PorcentajedeAvance']),
+      completed: num(e['Custom.Completed']),
       remaining: num(e['Custom.Remaining']),
       milestones: ms.length,
       milestoneAmount: ms.reduce((s, m) => s + m.amount, 0),

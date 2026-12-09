@@ -19,6 +19,10 @@ La navegación va de lo general a lo particular:
 - **Predictibilidad del sprint**: comprometido vs. completado por equipo → por sprint → Tasks del sprint.
 - **Capacidad vs. carga**: sprint actual, capacidad cargada en Azure DevOps vs. horas cerradas + trabajo restante → por persona.
 - **Calidad de la carga**: Tasks sin programa, sin cliente, sin horas, sin estimación o fuera de sprint → por equipo → por persona → Tasks a corregir.
+- **Proyección por programa**: para cada programa activo, total de horas proyectado al ritmo actual, valor hora final proyectado vs. vendido, desvío y fecha estimada de fin → detalle del programa (que también muestra su proyección).
+- **Precisión de estimación**: horas reales vs. estimadas por persona o por tipo de Task (Activity), con el % de Tasks dentro de ±20%, filtrable por equipo → detalle con sus Tasks más desviadas.
+
+**Exportar.** Los botones Excel y PDF arriba a la derecha exportan la vista actual. El Excel trae una hoja Resumen con los KPIs, una hoja por tabla o grilla de tarjetas (con números reales, no texto) y una hoja con los datos de cada gráfico. El PDF usa la impresión del navegador en A4 apaisado, sin la barra lateral ni los controles.
 
 **Clientes y programas usan toda su historia.** El detalle de un cliente (`#/rentabilidad/<cliente>`) y de un programa (`#/programa/<id>`) trae bajo demanda todas las Tasks cerradas de ese cliente o Epic, sin ventana de semanas, para no sesgar el trabajo ni el valor hora. Los valores hora salen de los totales del Epic. El selector de período se oculta en esas vistas.
 
@@ -36,6 +40,9 @@ Arriba se elige el período (4, 8, 12 semanas o 6 meses; siempre semanas complet
 | Valor hora vendido | `Hourly rate` del Epic, o `Revenue ÷ Effort Total`. |
 | Valor hora real | `Hourly rate real` del Epic, o `Revenue ÷ Effort Real Total`. |
 | Hitos | Work items `Milestone` hijos del Epic (monto, moneda, fecha lograda). |
+| Total proyectado | El peor escenario entre `Completed + Remaining` del Epic y `Completed ÷ % de avance`. Valor hora final = `Revenue ÷ total proyectado`. |
+| Ritmo / fin estimado | Horas cerradas del programa por semana en las últimas 8 semanas; fin = horas que faltan ÷ ritmo. |
+| Precisión | Tasks cerradas con `Completed Work` y `Original Estimate`: real ÷ estimado; "dentro" = desvío de ±20% o menos. Tipo = `Activity` del Task. |
 
 ## Correr localmente
 
