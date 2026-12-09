@@ -195,20 +195,54 @@ function teamsIndex() {
   for (const x of teams.values()) x.unit = [...x.units.entries()].sort((a, b) => b[1] - a[1])[0][0];
   return [...teams.values()].sort((a, b) => a.unit.localeCompare(b.unit, 'es') || a.name.localeCompare(b.name, 'es'));
 }
-function renderNav(active) {
+const navOpen = JSON.parse(localStorage.getItem('navOpen') || '{}');
+const DEMO_UNITS = new Set(['DEMO']);
+let renderNav = function (active) {
   const teams = teamsIndex();
-  let html = '';
-  let unit = null;
+  const activeTeam = active?.startsWith('team:') ? active.slice(5) : null;
+  const q = ($('#team-filter')?.value || '').trim().toLowerCase();
+  const leaf = (t, nested) =>
+    `<a class="nav-item team${nested ? ' nested' : ''}${t.name === activeTeam ? ' active' : ''}${t.people.size ? '' : ' idle'}" href="#/equipo/${enc(t.name)}" title="${esc(t.name)}">` +
+    `${nested ? '' : '<span class="dot" aria-hidden="true"></span>'}<span class="label">${esc(t.name)}</span><span class="count" title="Personas con horas en el período">${t.people.size || '–'}</span></a>`;
+  // Unidad → equipos. Una unidad con un solo equipo del mismo nombre se muestra como equipo suelto.
+  const units = new Map();
   for (const t of teams) {
-    if (t.unit !== unit && t.unit !== t.name) {
-      html += `<div class="nav-unit">${esc(t.unit)}</div>`;
-    }
-    unit = t.unit;
-    html += `<a class="nav-item${active === `team:${t.name}` ? ' active' : ''}" href="#/equipo/${enc(t.name)}"><span>${esc(t.name)}</span><span class="count">${t.people.size || ''}</span></a>`;
+    if (q && !t.name.toLowerCase().includes(q) && !t.unit.toLowerCase().includes(q)) continue;
+    if (!units.has(t.unit)) units.set(t.unit, []);
+    units.get(t.unit).push(t);
   }
-  $('#team-nav').innerHTML = html;
+  const entries = [...units.entries()].map(([unit, list]) => ({ unit, list, demo: DEMO_UNITS.has(unit) }));
+  const sortKey = (e) => (e.list.length === 1 && e.list[0].name === e.unit ? e.unit : e.unit);
+  const render = (e) => {
+    if (e.list.length === 1 && e.list[0].name === e.unit) return leaf(e.list[0], false);
+    const people = new Set(e.list.flatMap((t) => [...t.people])).size;
+    const open = q || e.list.some((t) => t.name === activeTeam) || navOpen[e.unit];
+    return `<details class="nav-group" data-unit="${esc(e.unit)}"${open ? ' open' : ''}>
+      <summary class="nav-item"><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span class="label">${esc(e.demo ? 'Demo' : e.unit)}</span><span class="count">${people || '–'}</span></summary>
+      ${e.list.sort((a, b) => a.name.localeCompare(b.name, 'es')).map((t) => leaf(t, true)).join('')}
+    </details>`;
+  };
+  const main = entries.filter((e) => !e.demo).sort((a, b) => sortKey(a).localeCompare(sortKey(b), 'es'));
+  const demo = entries.filter((e) => e.demo);
+  $('#team-nav').innerHTML =
+    main.map(render).join('') +
+    (demo.length ? `<div class="nav-divider"></div>${demo.map(render).join('')}` : '') +
+    (!main.length && !demo.length ? '<p class="muted small nav-empty">Ningún equipo coincide.</p>' : '');
+  document.querySelectorAll('#team-nav details').forEach((d) =>
+    d.addEventListener('toggle', () => {
+      if ($('#team-filter').value) return;
+      navOpen[d.dataset.unit] = d.open;
+      localStorage.setItem('navOpen', JSON.stringify(navOpen));
+    })
+  );
   document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === active));
-}
+  const act = $('#team-nav .active');
+  if (act) act.scrollIntoView({ block: 'nearest' });
+};
+let navActive = 'home';
+const _renderNav = renderNav;
+renderNav = (active) => { navActive = active; _renderNav(active); };
+document.addEventListener('input', (e) => { if (e.target.id === 'team-filter') _renderNav(navActive); });
 
 // ---------- vistas ----------
 function viewHome() {
