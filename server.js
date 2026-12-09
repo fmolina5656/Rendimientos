@@ -2,6 +2,7 @@ import express from 'express';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { gzipSync } from 'node:zlib';
 import { timingSafeEqual } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { createAdoClient, extract } from './src/ado.js';
 import { buildModel } from './src/metrics.js';
 
@@ -96,8 +97,10 @@ app.post('/api/refresh', (req, res) => {
   res.status(202).json({ refreshing: true });
 });
 
-app.use('/vendor/chart.umd.js', (req, res) => res.sendFile(new URL('./node_modules/chart.js/dist/chart.umd.js', import.meta.url).pathname));
-app.use(express.static(new URL('./public', import.meta.url).pathname));
+// fileURLToPath da rutas válidas también en Windows (URL.pathname deja "/C:/...").
+const here = (p) => fileURLToPath(new URL(p, import.meta.url));
+app.get('/vendor/chart.umd.js', (req, res) => res.sendFile(here('./node_modules/chart.js/dist/chart.umd.js')));
+app.use(express.static(here('./public')));
 
 async function main() {
   try {
