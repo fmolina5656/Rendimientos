@@ -214,7 +214,8 @@ export async function extract(client, { lookbackDays = 182, log = () => {} } = {
       const c = await client.teamCapacity(team);
       if (c) capacity.push(c);
     } catch (err) {
-      log(`sin capacidad para ${team}: ${err.message.slice(0, 80)}`);
+      // 404 = el equipo no tiene un sprint actual (no usa sprints): es esperable y se omite.
+      if (!/ 404:/.test(err.message)) log(`sin capacidad para ${team}: ${err.message.slice(0, 80)}`);
     }
   }
 
