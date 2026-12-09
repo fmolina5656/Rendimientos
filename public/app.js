@@ -30,7 +30,8 @@ async function load() {
   M = await res.json();
   epicById = new Map(M.epics.map((e) => [e.id, e]));
   const gen = new Date(M.generated);
-  $('#status').textContent = `Actualizado ${gen.toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' })}`;
+  const scope = (M.scope || []).map((p) => p.split('\\').pop()).join(', ');
+  $('#status').textContent = `${scope ? `Área: ${scope} · ` : ''}Actualizado ${gen.toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' })}`;
   route();
 }
 

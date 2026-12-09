@@ -71,6 +71,10 @@ export function createAdoClient({ org, project, pat }) {
     return call(`${base}/_apis/wit/classificationnodes/Iterations?$depth=10&api-version=${API}`);
   }
 
+  async function areas() {
+    return call(`${base}/_apis/wit/classificationnodes/Areas?$depth=10&api-version=${API}`);
+  }
+
   async function teams() {
     const org = base.slice(0, base.lastIndexOf('/'));
     const d = await call(`${org}/_apis/projects/${encodeURIComponent(project)}/teams?$top=300&api-version=${API}`);
@@ -103,7 +107,7 @@ export function createAdoClient({ org, project, pat }) {
     };
   }
 
-  return { wiql, descendants, getItems, iterations, teams, teamCapacity };
+  return { wiql, descendants, getItems, iterations, areas, teams, teamCapacity };
 }
 
 const TASK_FIELDS = [
@@ -124,7 +128,7 @@ const TASK_FIELDS = [
 
 const OPEN_FIELDS = [...TASK_FIELDS.filter((f) => f !== 'Microsoft.VSTS.Common.ClosedDate'), 'System.State', 'Microsoft.VSTS.Scheduling.RemainingWork'];
 
-const PARENT_FIELDS = ['System.Id', 'System.WorkItemType', 'System.Title', 'System.Parent'];
+const PARENT_FIELDS = ['System.Id', 'System.WorkItemType', 'System.Title', 'System.Parent', 'System.AreaPath'];
 
 const EPIC_FIELDS = [
   'System.Id',
@@ -153,6 +157,7 @@ const MILESTONE_FIELDS = [
   'System.Title',
   'System.Parent',
   'System.State',
+  'System.AreaPath',
   'Custom.Amount',
   'Custom.Currency',
   'Custom.CommittedDate',
@@ -161,6 +166,58 @@ const MILESTONE_FIELDS = [
 ];
 
 const isoDate = (d) => d.toISOString().slice(0, 10);
+const wiqlString = (s) => `'${String(s).replace(/'/g, "''")}'`;
+
+// Alcance por área: solo se leen y muestran work items bajo estas rutas de área (p. ej. "Iniciativas\\Cloud").
+// Sin rutas = todo el proyecto.
+export function makeScope(paths = []) {
+  const list = paths.map((p) => String(p).trim().replace(/^\\+|\\+$/g, '')).filter(Boolean);
+  const low = list.map((p) => p.toLowerCase());
+  return {
+    paths: list,
+    all: !list.length,
+    // Cláusula WIQL para agregar con AND.
+    wiql: list.length ? ` AND (${list.map((p) => `[System.AreaPath] UNDER ${wiqlString(p)}`).join(' OR ')})` : '',
+    has(area) {
+      if (!list.length) return true;
+      const a = String(area || '').toLowerCase();
+      return low.some((p) => a === p || a.startsWith(p + '\\'));
+    },
+  };
+}
+const ALL = makeScope();
+
+// Deja solo lo que está dentro del alcance. Los padres fuera del área se conservan sin título,
+// solo para poder enlazar un Task con su Epic; los Epics fuera del área se descartan.
+function scopeParents(parents, scope) {
+  if (scope.all) return [...parents.values()];
+  const out = [];
+  for (const p of parents.values()) {
+    if (scope.has(p['System.AreaPath'])) out.push(p);
+    else if (p['System.WorkItemType'] !== 'Epic') out.push({ 'System.Id': p['System.Id'], 'System.WorkItemType': p['System.WorkItemType'], 'System.Parent': p['System.Parent'] });
+  }
+  return out;
+}
+
+// Recorta el árbol de iteraciones a las unidades dentro del alcance (primer nivel = unidad).
+function scopeIterations(root, scope) {
+  if (scope.all || !root) return root;
+  const units = new Set(scope.paths.map((p) => (p.split('\\')[1] || '').toLowerCase()));
+  if (units.has('')) return root;
+  return { ...root, children: (root.children || []).filter((c) => units.has(String(c.name).toLowerCase())) };
+}
+
+// Nombres de los nodos de área dentro del alcance (en este proyecto, los equipos llevan el nombre de su área).
+function areaNamesInScope(root, scope) {
+  const names = new Set();
+  const walk = (n, path) => {
+    const full = path ? `${path}\\${n.name}` : n.name;
+    if (scope.has(full)) names.add(n.name.toLowerCase());
+    for (const c of n.children || []) walk(c, full);
+  };
+  if (root) walk(root, '');
+  return names;
+}
 
 // Cadena de padres de un conjunto de work items, hasta llegar al Epic.
 async function parentChain(client, items, parents = new Map()) {
@@ -192,29 +249,31 @@ async function wiqlByYears(client, where, dateField = 'Microsoft.VSTS.Common.Clo
   return ids;
 }
 
-const wiqlString = (s) => `'${String(s).replace(/'/g, "''")}'`;
-
 // Historia completa (todas las Tasks cerradas, sin límite de fechas) de un cliente o de un Epic.
-export async function history(client, { clientNames, epicId }) {
+export async function history(client, { clientNames, epicId, scope = ALL }) {
   let ids;
   if (epicId) {
+    const [epic] = await client.getItems([epicId], ['System.Id', 'System.AreaPath']);
+    if (!epic || !scope.has(epic['System.AreaPath'])) return { tasks: [], parents: [] };
     const desc = await client.descendants(epicId);
-    const items = await client.getItems(desc, ['System.Id', 'System.WorkItemType', 'System.State']);
-    ids = items.filter((i) => ['Task', 'Bug'].includes(i['System.WorkItemType']) && i['System.State'] === 'Done').map((i) => i['System.Id']);
+    const items = await client.getItems(desc, ['System.Id', 'System.WorkItemType', 'System.State', 'System.AreaPath']);
+    ids = items
+      .filter((i) => ['Task', 'Bug'].includes(i['System.WorkItemType']) && i['System.State'] === 'Done' && scope.has(i['System.AreaPath']))
+      .map((i) => i['System.Id']);
   } else {
     ids = await wiqlByYears(
       client,
       `[System.TeamProject] = @project AND [System.WorkItemType] IN ('Task','Bug') AND [System.State] = 'Done' ` +
-        `AND [Custom.Client] IN (${clientNames.map(wiqlString).join(',')})`
+        `AND [Custom.Client] IN (${clientNames.map(wiqlString).join(',')})${scope.wiql}`
     );
   }
-  const tasks = await client.getItems(ids, TASK_FIELDS);
+  const tasks = (await client.getItems(ids, TASK_FIELDS)).filter((t) => scope.has(t['System.AreaPath']));
   const parents = await parentChain(client, tasks);
-  return { tasks, parents: [...parents.values()] };
+  return { tasks, parents: scopeParents(parents, scope) };
 }
 
 // Trae todo lo necesario para las métricas.
-export async function extract(client, { lookbackDays = 182, log = () => {} } = {}) {
+export async function extract(client, { lookbackDays = 182, scope = ALL, log = () => {} } = {}) {
   const today = new Date();
   const start = new Date(today.getTime() - lookbackDays * 86400000);
 
@@ -225,7 +284,7 @@ export async function extract(client, { lookbackDays = 182, log = () => {} } = {
     const ids = await client.wiql(
       `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project ` +
         `AND [System.WorkItemType] IN ('Task','Bug') AND [System.State] = 'Done' ` +
-        `AND [Microsoft.VSTS.Common.ClosedDate] >= '${isoDate(d)}' AND [Microsoft.VSTS.Common.ClosedDate] < '${isoDate(e)}'`
+        `AND [Microsoft.VSTS.Common.ClosedDate] >= '${isoDate(d)}' AND [Microsoft.VSTS.Common.ClosedDate] < '${isoDate(e)}'${scope.wiql}`
     );
     tasks.push(...(await client.getItems(ids, TASK_FIELDS)));
     log(`tasks ${isoDate(d)}: ${ids.length}`);
@@ -236,7 +295,7 @@ export async function extract(client, { lookbackDays = 182, log = () => {} } = {
   const openIds = await client.wiql(
     `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project ` +
       `AND [System.WorkItemType] = 'Task' AND [System.State] NOT IN ('Done','Removed') ` +
-      `AND [System.ChangedDate] >= @today - ${lookbackDays}`
+      `AND [System.ChangedDate] >= @today - ${lookbackDays}${scope.wiql}`
   );
   const open = await client.getItems(openIds, OPEN_FIELDS);
   log(`tasks abiertas: ${open.length}`);
@@ -244,22 +303,28 @@ export async function extract(client, { lookbackDays = 182, log = () => {} } = {
   const parents = await parentChain(client, [...tasks, ...open]);
 
   const epicIds = [...parents.values()]
-    .filter((p) => p['System.WorkItemType'] === 'Epic')
+    .filter((p) => p['System.WorkItemType'] === 'Epic' && scope.has(p['System.AreaPath']))
     .map((p) => p['System.Id']);
   const recentEpicIds = await client.wiql(
     `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project ` +
-      `AND [System.WorkItemType] = 'Epic' AND [System.ChangedDate] >= @today - ${lookbackDays}`
+      `AND [System.WorkItemType] = 'Epic' AND [System.ChangedDate] >= @today - ${lookbackDays}${scope.wiql}`
   );
-  const epics = await client.getItems([...new Set([...epicIds, ...recentEpicIds])], EPIC_FIELDS);
+  const epics = (await client.getItems([...new Set([...epicIds, ...recentEpicIds])], EPIC_FIELDS)).filter((e) => scope.has(e['System.AreaPath']));
+  const epicSet = new Set(epics.map((e) => e['System.Id']));
 
+  // Hitos: los de los Epics dentro del alcance (un hito puede tener otra área que su Epic).
   const milestoneIds = await client.wiql(
     `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.WorkItemType] = 'Milestone'`
   );
-  const milestones = await client.getItems(milestoneIds, MILESTONE_FIELDS);
-  const iterations = await client.iterations();
+  const milestones = (await client.getItems(milestoneIds, MILESTONE_FIELDS))
+    .filter((m) => epicSet.has(m['System.Parent']) || (!scope.all && scope.has(m['System.AreaPath'])))
+    .map(({ 'System.AreaPath': _a, ...m }) => m);
+  const iterations = scopeIterations(await client.iterations(), scope);
+  const teamNames = scope.all ? null : areaNamesInScope(await client.areas(), scope);
 
   const capacity = [];
   for (const team of await client.teams()) {
+    if (teamNames && !teamNames.has(team.toLowerCase())) continue;
     try {
       const c = await client.teamCapacity(team);
       if (c) capacity.push(c);
@@ -270,5 +335,5 @@ export async function extract(client, { lookbackDays = 182, log = () => {} } = {
   }
 
   log(`tasks ${tasks.length}, abiertas ${open.length}, epics ${epics.length}, hitos ${milestones.length}, equipos con capacidad ${capacity.length}`);
-  return { tasks, open, parents: [...parents.values()], epics, milestones, iterations, capacity };
+  return { tasks, open, parents: scopeParents(parents, scope), epics, milestones, iterations, capacity };
 }
